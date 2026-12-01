@@ -102,11 +102,11 @@ function markingTexture(): THREE.CanvasTexture {
 const SIGNS = [
   [
     { w: 7.2, lines: ["Kadıköy", "Üsküdar"], arrow: "↓", tag: "O-1" },
-    { w: 5.2, lines: ["Levent", "Maslak"], arrow: "↘", tag: "ÇIKIŞ 7" },
+    { w: 5.2, lines: ["Göztepe", "Marmara Üni."], arrow: "↘", tag: "ÇIKIŞ 7" },
   ],
   [
     { w: 7.2, lines: ["15 Temmuz Şehitler", "Köprüsü"], arrow: "↓", tag: "O-1" },
-    { w: 5.2, lines: ["Beşiktaş", "Ortaköy"], arrow: "↘", tag: "ÇIKIŞ 8" },
+    { w: 5.2, lines: ["Maltepe", "IEEE Marmara"], arrow: "↘", tag: "ÇIKIŞ 8" },
   ],
 ];
 
@@ -124,9 +124,16 @@ function signTexture(s: { w: number; lines: string[]; arrow: string; tag: string
   g.lineWidth = 6;
   g.strokeRect(9, 9, W - 18, H - 18);
   g.fillStyle = "#f2f2ee";
-  g.font = `700 ${Math.round(H * 0.25)}px system-ui, "Helvetica Neue", Arial, sans-serif`;
   g.textBaseline = "middle";
-  s.lines.forEach((l, i) => g.fillText(l, 30, H * (0.34 + i * 0.3)));
+  g.font = `700 ${Math.round(H * 0.5)}px system-ui, sans-serif`;
+  const room = W - 30 - g.measureText(s.arrow).width - 24 - 30;
+  const px = Math.round(H * 0.25);
+  s.lines.forEach((l, i) => {
+    g.font = `700 ${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
+    const w = g.measureText(l).width;
+    if (w > room) g.font = `700 ${Math.floor((px * room) / w)}px system-ui, "Helvetica Neue", Arial, sans-serif`;
+    g.fillText(l, 30, H * (0.34 + i * 0.3));
+  });
   g.font = `700 ${Math.round(H * 0.5)}px system-ui, sans-serif`;
   g.textAlign = "right";
   g.fillText(s.arrow, W - 30, H * 0.52);
