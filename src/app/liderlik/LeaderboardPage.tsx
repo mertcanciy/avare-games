@@ -41,7 +41,7 @@ export default function LeaderboardPage() {
             </Pill>
           </div>
         )}
-        <div className="mt-12 narrow:mt-9">{board && <LeaderboardPanel initial={board} limit={100} />}</div>
+        <div className="mt-12 narrow:mt-9">{board && <LeaderboardPanel initial={board} limit={100} shareScore />}</div>
       </main>
     </>
   );
