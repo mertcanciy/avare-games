@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import qrcode from "qrcode-generator";
 import { BoardTabs, fmt, useBoard } from "@/components/site/Leaderboard";
 import type { Board } from "@/lib/scores";
@@ -30,9 +30,12 @@ function SiteQr({ url }: { url: string }) {
   );
 }
 
-export default function StageLeaderboard({ initial, siteUrl }: { initial: Board; siteUrl: string }) {
+const noop = () => () => {};
+
+export default function StageLeaderboard({ initial }: { initial: Board }) {
   const [board, setBoard] = useState(initial);
   const { data, error } = useBoard(board, 10, true);
+  const siteUrl = useSyncExternalStore(noop, () => window.location.origin, () => null);
 
   return (
     <main className="mx-auto grid max-w-[1920px] gap-8 px-5 py-8 sm:px-10 xl:grid-cols-[minmax(0,1fr)_20rem] xl:gap-12 xl:px-16 xl:py-10">
@@ -61,7 +64,7 @@ export default function StageLeaderboard({ initial, siteUrl }: { initial: Board;
         )}
       </section>
       <aside className="min-w-0 justify-self-start xl:w-full">
-        <SiteQr url={siteUrl} />
+        {siteUrl && <SiteQr url={siteUrl} />}
       </aside>
     </main>
   );
