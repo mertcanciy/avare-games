@@ -6,6 +6,7 @@ import { NavAccount, NavLeaderboard } from "@/components/site/Account";
 import { LeaderboardPanel } from "@/components/site/Leaderboard";
 import { isGameSlug } from "@/lib/scores";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
+import StageLeaderboard from "./StageLeaderboard";
 
 const noop = () => () => {};
 /** ?oyun=drift opens that game's tab (links from a game's start screen). */
@@ -13,12 +14,16 @@ const initialBoard = () => {
   const g = new URLSearchParams(window.location.search).get("oyun");
   return isGameSlug(g) ? g : "all";
 };
+const isStage = () => new URLSearchParams(window.location.search).get("sahne") === "1";
 
 export default function LeaderboardPage() {
   const board = useSyncExternalStore(noop, initialBoard, () => null);
+  const stage = useSyncExternalStore(noop, isStage, () => false);
   const hydrated = useHydrated();
   const user = useUserStore((s) => s.user);
   const showLogin = useLoginDialog((s) => s.show);
+
+  if (stage && board) return <StageLeaderboard initial={board} siteUrl={window.location.origin} />;
 
   return (
     <>

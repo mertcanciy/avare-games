@@ -18,18 +18,19 @@ const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 let version = 0;
 const STALE_MS = 15_000;
+const STAGE_REFRESH_MS = 5_000;
 
 function emit() {
   version++;
   for (const cb of listeners) cb();
 }
 
-function load(board: Board, limit: number, key: string, force = false) {
+function load(board: Board, limit: number, key: string, force = false, stage = false) {
   const e = cache.get(key);
-  if (e?.loading || (!force && e && Date.now() - e.at < STALE_MS)) return;
+  if (e?.loading || (!force && e && Date.now() - e.at < (stage ? STAGE_REFRESH_MS : STALE_MS))) return;
   const entry: Entry = { data: e?.data, at: e?.at ?? 0 };
   entry.loading = api
-    .board(board, limit)
+    .board(board, limit, stage)
     .then((data) => {
       entry.data = data;
       entry.error = false;
@@ -50,9 +51,9 @@ export function refreshBoards() {
   emit();
 }
 
-export function useBoard(board: Board, limit: number) {
+export function useBoard(board: Board, limit: number, stage = false) {
   const player = useUserStore((s) => s.user?.id ?? "");
-  const key = `${board}|${limit}|${player}`;
+  const key = `${board}|${limit}|${player}${stage ? "|stage" : ""}`;
   const v = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -62,18 +63,21 @@ export function useBoard(board: Board, limit: number) {
     () => 0
   );
   useEffect(() => {
-    load(board, limit, key);
+    load(board, limit, key, false, stage);
+  }, [board, limit, key, stage, v]);
+  const pollVersion = stage ? 0 : v;
+  useEffect(() => {
     // live-ish: refresh while the board is on screen
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") load(board, limit, key, true);
-    }, 30_000);
+      if (document.visibilityState === "visible") load(board, limit, key, true, stage);
+    }, stage ? STAGE_REFRESH_MS : 30_000);
     return () => clearInterval(t);
-  }, [board, limit, key, v]);
+  }, [board, limit, key, stage, pollVersion]);
   const e = cache.get(key);
   return { data: e?.data, error: !!e?.error && !e.data };
 }
 
-const fmt = (n: number) => Math.round(n).toLocaleString("tr-TR");
+export const fmt = (n: number) => Math.round(n).toLocaleString("tr-TR");
 
 /* ------------------------------------------------------------------ */
 
@@ -82,7 +86,7 @@ export const BOARD_TABS: { board: Board; label: string }[] = [
   ...GAMES.map((g) => ({ board: g.slug as Board, label: g.title })),
 ];
 
-export function BoardTabs({ value, onChange }: { value: Board; onChange: (b: Board) => void }) {
+export function BoardTabs({ value, onChange, stage = false }: { value: Board; onChange: (b: Board) => void; stage?: boolean }) {
   return (
     <div role="tablist" aria-label="Tablo" className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
       {BOARD_TABS.map((t) => {
@@ -94,7 +98,9 @@ export function BoardTabs({ value, onChange }: { value: Board; onChange: (b: Boa
             type="button"
             aria-selected={on}
             onClick={() => onChange(t.board)}
-            className={`h-10 shrink-0 rounded-full px-4 text-[15px] font-semibold tracking-[-0.01em] transition-colors ${
+            className={`shrink-0 rounded-full font-semibold tracking-[-0.01em] transition-colors ${
+              stage ? "h-12 px-5 text-lg sm:px-6 sm:text-2xl" : "h-10 px-4 text-[15px]"
+            } ${
               on ? "bg-ink text-paper" : "bg-soft text-muted-ink hover:text-ink"
             }`}
           >
