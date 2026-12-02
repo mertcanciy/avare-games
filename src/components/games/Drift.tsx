@@ -24,6 +24,7 @@ import Plaza, { MASTS } from "./drift/Plaza";
 import SkidMarks, { type SkidEmit } from "./drift/SkidMarks";
 import { getGame } from "@/lib/games";
 import { trackScore } from "@/lib/sessionScore";
+import { formatLapTime, readDriftBestLap, writeDriftBestLap } from "@/lib/driftLap";
 
 const ACCENT = getGame("drift")!.accent;
 const SUB = 1 / 120;
@@ -98,12 +99,6 @@ function smoothAngle(cur: number, target: number, k: number) {
   d = Math.atan2(Math.sin(d), Math.cos(d));
   return cur + d * k;
 }
-
-const fmtTime = (t: number) => {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1)}`;
-};
 
 /* ---------- main scene ---------- */
 function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => void }) {
@@ -236,8 +231,9 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
     edge: false,
   });
 
-  // dev-only handle for headless tests
   useEffect(() => {
+    st.current.best = readDriftBestLap();
+    // dev-only handle for headless tests
     if (process.env.NODE_ENV !== "production") (window as unknown as { __drift?: unknown }).__drift = st.current;
   }, []);
 
@@ -634,10 +630,15 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
           if (stt.lapOn) {
             stt.lap++;
             const lt = stt.lapT;
-            const best = !stt.best || lt < stt.best;
-            if (best) stt.best = lt;
+            const storedBest = readDriftBestLap();
+            if (storedBest && (!stt.best || storedBest < stt.best)) stt.best = storedBest;
+            const improved = stt.best > 0 && lt < stt.best;
+            if (!stt.best || improved) {
+              stt.best = lt;
+              writeDriftBestLap(lt);
+            }
             stt.total += LAP_BONUS;
-            banner(`Tur ${stt.lap}: ${fmtTime(lt)}`, best ? `En iyi tur! +${LAP_BONUS}` : `+${LAP_BONUS}`);
+            banner(`Tur ${stt.lap}: ${formatLapTime(lt)}`, improved ? `En iyi tur! +${LAP_BONUS}` : `+${LAP_BONUS}`);
             conesReset.current++;
           }
           stt.lapOn = true;
@@ -762,9 +763,9 @@ export default function Drift({ started }: { started: boolean }) {
         />
         <HudStat
           label={hud.lap > 0 ? `Tur ${hud.lap + 1}` : "Tur"}
-          value={fmtTime(hud.lapTime)}
+          value={formatLapTime(hud.lapTime)}
           accent="#0284c7"
-          sub={hud.best ? `En iyi ${fmtTime(hud.best)}` : undefined}
+          sub={hud.best ? `En iyi ${formatLapTime(hud.best)}` : undefined}
         />
         <HudStat label="Hız" value={`${hud.speed} km/h`} accent="#14141f" />
       </HudStack>
