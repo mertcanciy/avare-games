@@ -7,6 +7,7 @@
  * starts a new run, so earned = the sum of the score's increases.
  */
 import { GameSlug } from "./games";
+import { withLeaderboardTime } from "./leaderboardClock";
 import { useUserStore } from "./store";
 
 let game: GameSlug | null = null;
@@ -61,10 +62,11 @@ export function flushScore(beacon = false): Promise<void> {
   reported += points;
   reportedMs = playMs;
   const body = JSON.stringify({ game, points, seconds, token });
-  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
+  const path = withLeaderboardTime("/api/scores");
+  if (beacon && navigator.sendBeacon?.(path, new Blob([body], { type: "application/json" }))) {
     return Promise.resolve();
   }
-  return fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
+  return fetch(path, { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
     .then((r) => {
       if (!r.ok && r.status !== 401) throw new Error(String(r.status));
     })

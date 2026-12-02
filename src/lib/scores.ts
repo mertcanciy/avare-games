@@ -59,6 +59,9 @@ export interface BoardRow {
 
 export interface BoardResponse {
   board: Board;
+  week: string;
+  range: { startAt: string; endAt: string };
+  nextResetAt: string;
   rows: BoardRow[];
   total: number;
   me?: { rank: number | null; score: number };

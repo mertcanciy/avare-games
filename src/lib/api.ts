@@ -1,6 +1,7 @@
 "use client";
 
 import { Board, BoardResponse } from "./scores";
+import { withLeaderboardTime } from "./leaderboardClock";
 import { useUserStore, User } from "./store";
 
 type Player = Omit<User, "token">;
@@ -48,7 +49,7 @@ export const api = {
   handoffTake: (nonce: string) =>
     call<{ player: Player; token: string } | { pending: true }>(`/api/auth/handoff?n=${encodeURIComponent(nonce)}`),
   me: () => call<{ player: Player }>("/api/me"),
-  board: (board: Board, limit: number) => call<BoardResponse>(`/api/leaderboard?game=${board}&limit=${limit}`),
+  board: (board: Board, limit: number) => call<BoardResponse>(withLeaderboardTime(`/api/leaderboard?game=${board}&limit=${limit}`)),
 };
 
 /** Stores a signed-in player on this device. */
