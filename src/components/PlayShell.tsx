@@ -181,7 +181,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
       {hydrated && hzReady && <GameComponent started={started} />}
 
       {/* top-left: way back + where you are (compact on phones) */}
-      <div className="absolute left-[max(1rem,env(safe-area-inset-left))] top-4 z-30 flex items-center gap-2 short:left-[max(0.75rem,env(safe-area-inset-left))] short:top-[max(0.625rem,env(safe-area-inset-top))] short:gap-1.5 narrow:gap-1.5">
+      <div className="absolute left-[max(1rem,env(safe-area-inset-left))] top-4 z-40 flex items-center gap-2 short:left-[max(0.75rem,env(safe-area-inset-left))] short:top-[max(0.625rem,env(safe-area-inset-top))] short:gap-1.5 narrow:gap-1.5">
         <Link
           href="/games"
           onClick={(e) => {
@@ -241,14 +241,14 @@ export default function PlayShell({ game }: { game: GameInfo }) {
       {/* start / pause sheet (landscape phones: two columns so it fits without scrolling) */}
       {!started && (
         <div
-          className={`absolute inset-0 z-30 flex items-end overflow-y-auto sm:items-center short:items-center ${
+          className={`absolute inset-0 z-30 flex items-end overflow-y-auto sm:items-center sm:items-center-safe short:items-center short:items-center-safe ${
             // phones: no live blur over the canvas (costly there, and the quality check already runs behind this sheet)
             touch ? "bg-paper/75" : "bg-paper/55 backdrop-blur-[6px]"
           }`}
         >
-          <div className="mx-auto w-full max-w-[1180px] px-4 pb-24 pt-20 sm:px-10 sm:pb-0 short:px-[max(1rem,env(safe-area-inset-left))] short:py-3 short:pt-14">
-            <div className="max-w-[34rem] rounded-[28px] bg-paper p-7 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.35)] sm:p-10 short:mx-auto short:grid short:max-w-[46rem] short:grid-cols-[1fr_1.05fr] short:gap-x-7 short:rounded-[22px] short:p-5 narrow:p-6 animate-fade-up">
-              <div>
+          <div className="mx-auto w-full max-w-[1180px] px-4 pb-24 pt-20 sm:px-10 sm:pb-4 short:px-[max(1rem,env(safe-area-inset-left))] short:py-3 short:pt-14">
+            <div className="max-h-[calc(100dvh-11rem)] w-full max-w-[34rem] overflow-y-auto overscroll-contain rounded-[28px] bg-paper p-7 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.35)] sm:max-h-[calc(100dvh-6rem)] sm:p-10 md:grid md:max-w-[54rem] lg:max-w-[60rem] md:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] md:gap-x-9 short:mx-auto short:grid short:max-h-[calc(100dvh-4.25rem)] short:max-w-[46rem] short:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] short:gap-x-7 short:rounded-[22px] short:p-5 narrow:p-6 animate-fade-up">
+              <div className="min-w-0">
                 {phase === "paused" ? (
                   <p className="text-[15px] font-semibold text-red short:text-[13px]">Oyun duraklatıldı</p>
                 ) : (
@@ -258,19 +258,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
                 <p className="mt-5 text-[16px] leading-[1.55] text-ink short:mt-2 short:text-[13.5px] short:leading-[1.45] narrow:mt-4 narrow:text-[15px]">{game.description}</p>
                 <p className="mt-3 text-[15px] leading-[1.55] text-muted-ink short:hidden narrow:text-[14px]">{game.goal}</p>
               </div>
-              <div className="short:flex short:flex-col short:justify-between">
-                {touch ? (
-                  <ul className="mt-6 grid gap-1.5 text-[14px] text-ink short:mt-0 short:gap-1 short:text-[12.5px] short:leading-[1.35]">
-                    {TOUCH_HELP[game.slug].map((line) => (
-                      <li key={line} className="flex gap-2">
-                        <span aria-hidden className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-red" />
-                        {line}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <ControlsList game={game} className="mt-6 short:mt-0" />
-                )}
+              <div className="min-w-0 md:col-start-1 md:row-start-2 short:col-start-1 short:row-start-2">
                 {phase === "paused" && <SessionPoints game={game} player={user?.name} />}
                 <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 short:mt-3 narrow:mt-6">
                   <Pill play onClick={begin} small={touch} fx={false}>
@@ -293,6 +281,22 @@ export default function PlayShell({ game }: { game: GameInfo }) {
                     </button>
                   )}
                 </div>
+              </div>
+              <div className="min-w-0 md:col-start-2 md:row-span-3 md:row-start-1 short:col-start-2 short:row-span-3 short:row-start-1">
+                {touch ? (
+                  <ul className="mt-6 grid gap-1.5 text-[14px] text-ink short:mt-0 short:gap-1 short:text-[12.5px] short:leading-[1.35] md:mt-0">
+                    {TOUCH_HELP[game.slug].map((line) => (
+                      <li key={line} className="flex gap-2">
+                        <span aria-hidden className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-red" />
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <ControlsList game={game} className="mt-8 short:mt-0 md:mt-0" />
+                )}
+              </div>
+              <div className="min-w-0 md:col-start-1 md:row-start-3 short:col-start-1 short:row-start-3">
                 {hydrated && <StartBoard game={game} signedIn={!!user} />}
               </div>
             </div>
@@ -325,9 +329,9 @@ function ControlsList({ game, className = "" }: { game: GameInfo; className?: st
   return (
     <ul className={`grid gap-2 ${className}`}>
       {game.controls.map((c) => (
-        <li key={c.label} className="flex items-center gap-3 text-[14px] text-ink">
+        <li key={c.label} className="flex flex-wrap items-start gap-x-3 gap-y-1 text-[14px] leading-[1.4] text-ink narrow:gap-x-2.5 narrow:text-[13px] narrow:leading-[1.35]">
           <Keys keys={c.keys} />
-          <span className="text-muted-ink">{c.label}</span>
+          <span className="min-w-0 flex-1 basis-[9.5rem] pt-0.5 text-muted-ink">{c.label}</span>
         </li>
       ))}
     </ul>

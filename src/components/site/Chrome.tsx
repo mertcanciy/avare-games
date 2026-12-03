@@ -76,7 +76,7 @@ export function SiteNav({ children }: { children?: React.ReactNode }) {
 
 export function Keys({ keys }: { keys: string[] }) {
   return (
-    <span className="inline-flex gap-1">
+    <span className="inline-flex shrink-0 gap-1">
       {keys.map((k) => (
         <kbd key={k} className="key">
           {k}
