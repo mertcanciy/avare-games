@@ -254,6 +254,7 @@
   background: var(--paper);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  white-space: nowrap;
   color: var(--ink);
 }
 
