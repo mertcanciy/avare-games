@@ -6,6 +6,7 @@ import { Play, X } from "lucide-react";
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { useLoginDialog } from "@/lib/store";
 import { MUSIC } from "@/lib/music";
+import { getGame } from "@/lib/games";
 import { useIsTouch } from "@/components/games/shared/useDevice";
 
 /**
@@ -27,7 +28,9 @@ export default function SongDock() {
   const { playing, pending, mode, blocked, open, held, start, close } = useMusicStore();
   const pathname = usePathname();
   const touch = useIsTouch();
-  const inGame = pathname.startsWith("/play");
+  const gameMatch = pathname.match(/^\/play\/([^/]+)\/?$/);
+  const gameSlug = gameMatch && getGame(gameMatch[1]) ? gameMatch[1] : null;
+  const inGame = gameSlug !== null;
 
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -55,7 +58,7 @@ export default function SongDock() {
   useEffect(() => music.hold("login", loginOpen), [loginOpen]);
 
   // in a game, the centred HUD text steps aside while the player is up (globals.css → .hud-avoid-song)
-  const upInGame = inGame && open && !held ? pathname.split("/")[2] ?? "" : null;
+  const upInGame = gameSlug && open && !held ? gameSlug : null;
   useEffect(() => {
     if (upInGame === null) return;
     const html = document.documentElement;
