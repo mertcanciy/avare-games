@@ -7,6 +7,7 @@ import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 import { GameInfo } from "@/lib/games";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
 import { beginSession, flushScore, sessionPoints, setPlaying, subscribeSession } from "@/lib/sessionScore";
+import { formatLapTime, readDriftBestLap } from "@/lib/driftLap";
 import { BoardList, MyRank, refreshBoards } from "@/components/site/Leaderboard";
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { MUSIC } from "@/lib/music";
@@ -259,6 +260,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
               </div>
               <div className="min-w-0 md:col-start-1 md:row-start-2 short:col-start-1 short:row-start-2">
                 {phase === "paused" && <SessionPoints />}
+                {phase === "start" && game.slug === "drift" && <DriftBestLap />}
                 <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 short:mt-3 narrow:mt-6">
                   <Pill play onClick={begin} small={touch} fx={false}>
                     {phase === "paused" ? "Devam et" : "Başlat"}
@@ -371,6 +373,16 @@ function StartBoard({ game, signedIn }: { game: GameInfo; signedIn: boolean }) {
         </Link>
       )}
     </section>
+  );
+}
+
+function DriftBestLap() {
+  const best = useSyncExternalStore(noop, readDriftBestLap, () => 0);
+  if (!best) return null;
+  return (
+    <p className="mt-5 text-[15px] font-semibold text-ink short:mt-2 short:text-[13px]">
+      En iyi tur: <span className="text-red tabular-nums">{formatLapTime(best)}</span>
+    </p>
   );
 }
 
