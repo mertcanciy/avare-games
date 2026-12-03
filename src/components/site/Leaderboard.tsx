@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { GAMES, getGame } from "@/lib/games";
 import { Board, BoardResponse, BoardRow } from "@/lib/scores";
 import { useUserStore } from "@/lib/store";
+import ShareScoreButton from "@/components/site/ShareScoreButton";
 
 /*
  * Boards are cached per (board, limit, player) in memory: switching tabs is
@@ -112,11 +113,13 @@ export function BoardList({
   limit,
   dense = false,
   empty,
+  shareScore = false,
 }: {
   board: Board;
   limit: number;
   dense?: boolean;
   empty?: React.ReactNode;
+  shareScore?: boolean;
 }) {
   const { data, error } = useBoard(board, limit);
   const me = useUserStore((s) => s.user);
@@ -155,6 +158,20 @@ export function BoardList({
 
   return (
     <div>
+      {shareScore && me && data.me?.rank && data.me.score > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 rounded-2xl bg-soft px-4 py-1">
+          <p className="text-[15px] font-semibold tabular-nums">
+            Senin sıran: #{fmt(data.me.rank)} · {fmt(data.me.score)} puan
+          </p>
+          <ShareScoreButton
+            board={board}
+            title={board === "all" ? "Genel liderlik" : (getGame(board)?.title ?? board)}
+            player={me.name}
+            score={data.me.score}
+            rank={data.me.rank}
+          />
+        </div>
+      )}
       {podium.length > 0 && <Podium rows={podium} isMine={isMine} accent={accent} />}
       <ol className="grid">
         {rest.map((r, i) => (
@@ -267,7 +284,7 @@ export function MyRank({ board }: { board: Board }) {
 }
 
 /** Full board with tabs (landing section and /liderlik). */
-export function LeaderboardPanel({ initial = "all", limit = 50 }: { initial?: Board; limit?: number }) {
+export function LeaderboardPanel({ initial = "all", limit = 50, shareScore = false }: { initial?: Board; limit?: number; shareScore?: boolean }) {
   const [board, setBoard] = useState<Board>(initial);
   // warm the other tabs so switching is instant
   useEffect(() => {
@@ -287,7 +304,7 @@ export function LeaderboardPanel({ initial = "all", limit = 50 }: { initial?: Bo
         )}
       </p>
       <div className="mt-4">
-        <BoardList key={board} board={board} limit={limit} />
+        <BoardList key={board} board={board} limit={limit} shareScore={shareScore} />
       </div>
     </div>
   );

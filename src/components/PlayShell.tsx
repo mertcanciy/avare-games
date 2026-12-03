@@ -8,6 +8,7 @@ import { GameInfo } from "@/lib/games";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
 import { beginSession, flushScore, sessionPoints, setPlaying, subscribeSession } from "@/lib/sessionScore";
 import { BoardList, MyRank, refreshBoards } from "@/components/site/Leaderboard";
+import ShareScoreButton from "@/components/site/ShareScoreButton";
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { MUSIC } from "@/lib/music";
 import { GAME_COMPONENTS } from "@/components/games";
@@ -258,7 +259,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
                 <p className="mt-3 text-[15px] leading-[1.55] text-muted-ink short:hidden narrow:text-[14px]">{game.goal}</p>
               </div>
               <div className="min-w-0 md:col-start-1 md:row-start-2 short:col-start-1 short:row-start-2">
-                {phase === "paused" && <SessionPoints />}
+                {phase === "paused" && <SessionPoints game={game} player={user?.name} />}
                 <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 short:mt-3 narrow:mt-6">
                   <Pill play onClick={begin} small={touch} fx={false}>
                     {phase === "paused" ? "Devam et" : "Başlat"}
@@ -375,13 +376,16 @@ function StartBoard({ game, signedIn }: { game: GameInfo; signedIn: boolean }) {
 }
 
 /** Paused: what this visit earned so far (it's already on the board). */
-function SessionPoints() {
+function SessionPoints({ game, player }: { game: GameInfo; player?: string }) {
   const points = useSyncExternalStore(subscribeSession, sessionPoints, () => 0);
   if (points <= 0) return null;
   return (
-    <p className="mt-5 text-[15px] font-semibold text-ink short:mt-2 short:text-[13px]">
-      Bu turda <span className="text-red tabular-nums">+{points.toLocaleString("tr-TR")}</span> puan, tablona eklendi.
-    </p>
+    <div className="mt-5 flex flex-wrap items-center gap-x-4 short:mt-2">
+      <p className="text-[15px] font-semibold text-ink short:text-[13px]">
+        Bu turda <span className="text-red tabular-nums">+{points.toLocaleString("tr-TR")}</span> puan, tablona eklendi.
+      </p>
+      {player && <ShareScoreButton board={game.slug} title={game.title} player={player} score={points} />}
+    </div>
   );
 }
 
