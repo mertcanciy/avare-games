@@ -6,8 +6,7 @@ import { Redis } from "@upstash/redis";
  *   name:{lower}    string id  (claimed with SET NX)
  *   tok:{sha256}    string id  (device tokens; only the hash is stored)
  *   fb:{uid}        string id
- *   lb:{slug}       zset   id → game total
- *   lb:all          zset   id → overall total
+ *   lb:{week}:{board} zset id → weekly game or overall total
  *   last:{id}:{slug} string last accepted score time (ms)
  *   fail:{lower}    string wrong passwords in the last 15 min
  */
@@ -28,7 +27,7 @@ export const k = {
   name: (lower: string) => `name:${lower}`,
   tok: (hash: string) => `tok:${hash}`,
   fb: (uid: string) => `fb:${uid}`,
-  lb: (board: string) => `lb:${board}`,
+  lb: (week: string, board: string) => `lb:${week}:${board}`,
   last: (id: string, slug: string) => `last:${id}:${slug}`,
   fail: (lower: string) => `fail:${lower}`,
 };

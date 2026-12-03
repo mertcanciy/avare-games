@@ -5,11 +5,12 @@ import Link from "next/link";
 import { Crown } from "lucide-react";
 import { api } from "@/lib/api";
 import { GAMES, getGame } from "@/lib/games";
+import { currentLeaderboardWeek, leaderboardNow } from "@/lib/leaderboardClock";
 import { Board, BoardResponse, BoardRow } from "@/lib/scores";
 import { useUserStore } from "@/lib/store";
 
 /*
- * Boards are cached per (board, limit, player) in memory: switching tabs is
+ * Boards are cached per (week, board, limit, player) in memory: switching tabs is
  * instant, the fetch refreshes in the background. `refreshBoards()` after
  * points were added (leaving a game) so every board on screen catches up.
  */
@@ -18,6 +19,33 @@ const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 let version = 0;
 const STALE_MS = 15_000;
+
+function subscribeClock(cb: () => void) {
+  const tick = setInterval(cb, 1000);
+  document.addEventListener("visibilitychange", cb);
+  return () => {
+    clearInterval(tick);
+    document.removeEventListener("visibilitychange", cb);
+  };
+}
+
+const getWeek = () => currentLeaderboardWeek().week;
+const getRemainingSeconds = () => {
+  const now = leaderboardNow();
+  return Math.ceil((currentLeaderboardWeek(now).endAt - now) / 1000);
+};
+const noClock = () => null;
+
+function useCurrentWeek() {
+  return useSyncExternalStore(subscribeClock, getWeek, noClock);
+}
+
+export function LeaderboardCountdown() {
+  const left = useSyncExternalStore(subscribeClock, getRemainingSeconds, noClock);
+  const count = left === null ? "—" :
+    `${Math.floor(left / 86_400)}g ${Math.floor(left / 3600) % 24}s ${Math.floor(left / 60) % 60}d ${String(left % 60).padStart(2, "0")}sn`;
+  return <span className="tabular-nums">Tablo yenilenmesine: {count}</span>;
+}
 
 function emit() {
   version++;
@@ -51,8 +79,9 @@ export function refreshBoards() {
 }
 
 export function useBoard(board: Board, limit: number) {
+  const week = useCurrentWeek();
   const player = useUserStore((s) => s.user?.id ?? "");
-  const key = `${board}|${limit}|${player}`;
+  const key = week ? `${week}|${board}|${limit}|${player}` : null;
   const v = useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
@@ -62,6 +91,7 @@ export function useBoard(board: Board, limit: number) {
     () => 0
   );
   useEffect(() => {
+    if (!key) return;
     load(board, limit, key);
     // live-ish: refresh while the board is on screen
     const t = setInterval(() => {
@@ -69,7 +99,7 @@ export function useBoard(board: Board, limit: number) {
     }, 30_000);
     return () => clearInterval(t);
   }, [board, limit, key, v]);
-  const e = cache.get(key);
+  const e = key ? cache.get(key) : undefined;
   return { data: e?.data, error: !!e?.error && !e.data };
 }
 
@@ -269,17 +299,23 @@ export function MyRank({ board }: { board: Board }) {
 /** Full board with tabs (landing section and /liderlik). */
 export function LeaderboardPanel({ initial = "all", limit = 50 }: { initial?: Board; limit?: number }) {
   const [board, setBoard] = useState<Board>(initial);
+  const week = useCurrentWeek();
   // warm the other tabs so switching is instant
   useEffect(() => {
-    const t = setTimeout(() => BOARD_TABS.forEach((b) => b.board !== board && prefetchBoard(b.board, limit)), 600);
+    if (!week) return;
+    const t = setTimeout(() => BOARD_TABS.forEach((b) => b.board !== board && prefetchBoard(b.board, limit, week)), 600);
     return () => clearTimeout(t);
-  }, [board, limit]);
+  }, [board, limit, week]);
   const game = board === "all" ? null : getGame(board);
   return (
     <div>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[14px] text-muted-ink">
+        <span className="font-bold text-ink">Bu hafta</span>
+        <LeaderboardCountdown />
+      </div>
       <BoardTabs value={board} onChange={setBoard} />
       <p className="mt-4 min-h-[1.5em] text-[15px] text-muted-ink">
-        {game ? `${game.title}: oyunda kazandığın tüm puanların toplamı.` : "Dört oyunda kazanılan puanların toplamı."}{" "}
+        {game ? `${game.title}: bu hafta oyunda kazanılan puanların toplamı.` : "Dört oyunda bu hafta kazanılan puanların toplamı."}{" "}
         {game && (
           <Link href={`/play/${game.slug}`} className="font-medium text-ink underline underline-offset-4">
             Oyna
@@ -293,7 +329,7 @@ export function LeaderboardPanel({ initial = "all", limit = 50 }: { initial?: Bo
   );
 }
 
-function prefetchBoard(board: Board, limit: number) {
+function prefetchBoard(board: Board, limit: number, week: string) {
   const player = useUserStore.getState().user?.id ?? "";
-  load(board, limit, `${board}|${limit}|${player}`);
+  load(board, limit, `${week}|${board}|${limit}|${player}`);
 }

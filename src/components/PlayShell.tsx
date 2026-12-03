@@ -7,7 +7,7 @@ import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 import { GameInfo } from "@/lib/games";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
 import { beginSession, flushScore, sessionPoints, setPlaying, subscribeSession } from "@/lib/sessionScore";
-import { BoardList, MyRank, refreshBoards } from "@/components/site/Leaderboard";
+import { BoardList, LeaderboardCountdown, MyRank, refreshBoards } from "@/components/site/Leaderboard";
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { MUSIC } from "@/lib/music";
 import { GAME_COMPONENTS } from "@/components/games";
@@ -351,7 +351,7 @@ function StartBoard({ game, signedIn }: { game: GameInfo; signedIn: boolean }) {
   return (
     <section aria-label={`${game.title} liderlik tablosu`} className="mt-7 border-t border-line pt-4 short:mt-3 short:pt-2">
       <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[13px]">
-        <span className="font-bold uppercase tracking-[0.06em] text-ink">Liderlik</span>
+        <span className="font-bold uppercase tracking-[0.06em] text-ink">Liderlik · Bu hafta</span>
         {signedIn ? (
           <span className="font-semibold text-red">
             <MyRank board={game.slug} />
@@ -361,6 +361,9 @@ function StartBoard({ game, signedIn }: { game: GameInfo; signedIn: boolean }) {
             Tümü
           </Link>
         )}
+      </div>
+      <div className="text-[12px] text-muted-ink">
+        <LeaderboardCountdown />
       </div>
       <div className="short:[&_li:nth-child(n+4)]:hidden">
         <BoardList board={game.slug} limit={5} dense empty="Henüz kimse puan almadı. İlk sen ol." />

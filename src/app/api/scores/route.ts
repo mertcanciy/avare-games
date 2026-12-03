@@ -1,6 +1,7 @@
 import { db, k } from "@/lib/server/db";
 import { MAX_POINTS_PER_SEC, POINTS_BURST, isGameSlug } from "@/lib/scores";
 import { bearer, playerIdFromToken } from "@/lib/server/players";
+import { devLeaderboardTime, leaderboardWeek } from "@/lib/leaderboardWeek";
 
 const MAX_CHUNK_SEC = 60 * 60;
 
@@ -10,6 +11,7 @@ const MAX_CHUNK_SEC = 60 * 60;
  * token may come in the body).
  */
 export async function POST(req: Request) {
+  const receivedAt = Date.now();
   const body = (await req.json().catch(() => null)) as
     | { game?: unknown; points?: unknown; seconds?: unknown; token?: unknown }
     | null;
@@ -34,8 +36,10 @@ export async function POST(req: Request) {
   const p = r.pipeline();
   p.set(k.last(id, game), now, { ex: 60 * 60 * 24 });
   if (added > 0) {
-    p.zincrby(k.lb(game), added, id);
-    p.zincrby(k.lb("all"), added, id);
+    const at = devLeaderboardTime(new URL(req.url).searchParams) ?? receivedAt;
+    const { week } = leaderboardWeek(at);
+    p.zincrby(k.lb(week, game), added, id);
+    p.zincrby(k.lb(week, "all"), added, id);
   }
   const res = await p.exec();
   return Response.json({ added, total: added > 0 ? Number(res[1]) : undefined });

@@ -98,7 +98,8 @@ public/models/ (spiderman.glb) · public/covers/<slug>.jpg (oyun kapakları)
 - Web Audio (korna) için `keepAudioContextUnlocked(ctx)`: iOS'ta sonraki dokunuşta context'i açar.
 
 ## Liderlik tablosu
-- Oyun, HUD skoru değişince `trackScore(skor)` çağırır (her oyunda tek satır). Skor düşerse yeni tur sayılır; kazanılan = artışların toplamı. `PlayShell` gönderilmemiş puanı duraklatınca, sekme gizlenince, `pagehide`'da (sendBeacon) ve oyundan çıkınca yollar; sunucu `lb:<slug>` ve `lb:all`'a ekler.
+- Oyun, HUD skoru değişince `trackScore(skor)` çağırır (her oyunda tek satır). Skor düşerse yeni tur sayılır; kazanılan = artışların toplamı. `PlayShell` gönderilmemiş puanı duraklatınca, sekme gizlenince, `pagehide`'da (sendBeacon) ve oyundan çıkınca yollar; sunucu gönderimin ulaştığı ISO haftasının `lb:<hafta>:<slug>` ve `lb:<hafta>:all` tablolarına ekler.
+- Hafta Pazartesi 00:00'da (`Europe/Istanbul`) değişir. Önceki tablolar silinmez; `GET /api/leaderboard?game=<slug>&limit=3&week=prev` veya `week=YYYY-Www` ile girişsiz okunabilir. `week` yoksa bu hafta döner. Yalnızca geliştirmede sayfa ve API URL'sindeki `now=<ISO zaman>` ile devir sınanabilir.
 - Sunucu puanı `MAX_POINTS_PER_SEC × oynanan saniye + tampon` ile kırpar (`lib/scores.ts`). Oyunda puan formülü büyürse bu sınırı da güncelle.
 - Localhost ve canlı aynı Redis'i kullanır: test oyuncularını silmeyi unutma.
 - Firebase ayarı: `NEXT_PUBLIC_FIREBASE_{API_KEY,AUTH_DOMAIN,PROJECT_ID,APP_ID}`. Yoksa Google/Mail düğmeleri gizlenir, sadece kullanıcı adı kalır. Yeni alan adı → Firebase "Authorized domains"a ekle.
