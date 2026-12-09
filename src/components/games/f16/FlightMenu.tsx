@@ -63,38 +63,40 @@ export default function FlightMenu({
   return (
     <section aria-label="Uçak seçimi" className="pointer-events-none absolute inset-0 z-30 text-white">
       <div className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-slate-950/70 to-transparent" />
-      <div className={`absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] mx-auto flex w-fit flex-wrap items-center justify-center gap-1.5 px-2 min-[800px]:inset-x-auto min-[800px]:top-4 short:top-2.5 ${songOpen ? "min-[800px]:left-48 min-[800px]:max-w-[calc(100%_-_36rem)] min-[800px]:justify-start" : "min-[800px]:right-[max(1rem,env(safe-area-inset-right))] short:right-[max(0.65rem,env(safe-area-inset-right))] short:left-auto"}`}>
-        <div data-camera-choices className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/20 bg-slate-950/90 p-1 shadow-lg" role="group" aria-label="Kamera açıları">
-          <Crosshair aria-hidden className="mx-1 hidden size-3.5 text-sky-300 sm:block" />
-          {PREVIEW_CAMERAS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={previewCamera === id}
-              onClick={() => onCamera(id)}
-              className="min-h-8 cursor-pointer rounded-full px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300 aria-pressed:bg-sky-200 aria-pressed:text-slate-950 short:px-2"
-            >
-              {label}
-            </button>
-          ))}
+      <div className="hud-avoid-song flight-menu-toolbar absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] px-2 min-[800px]:top-4 short:top-2.5">
+        <div className="flight-menu-tools relative mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 min-[800px]:mr-2 short:mr-0">
+          <div data-camera-choices className="pointer-events-auto flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl border border-white/20 bg-slate-950/90 p-1 shadow-lg" role="group" aria-label="Kamera açıları">
+            <Crosshair aria-hidden className="mx-1 hidden size-3.5 text-sky-300 sm:block" />
+            {PREVIEW_CAMERAS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={previewCamera === id}
+                onClick={() => onCamera(id)}
+                className="min-h-8 cursor-pointer rounded-full px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300 aria-pressed:bg-sky-200 aria-pressed:text-slate-950 short:px-2"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <details ref={help} className="pointer-events-auto">
+            <summary className={`flex min-h-9 list-none items-center gap-1.5 bg-slate-950/90 [&::-webkit-details-marker]:hidden ${TOOL_BUTTON}`}>
+              <Gamepad2 aria-hidden className="size-4 text-sky-300" />
+              Kontroller
+            </summary>
+            <div className="absolute right-0 top-full z-10 mt-2 max-h-[min(45dvh,26rem)] w-80 max-w-full overflow-y-auto overscroll-contain rounded-xl border border-white/20 bg-paper p-4 text-ink shadow-xl">
+              {controls}
+              <Link href="/liderlik?oyun=f16" className="mt-3 inline-flex min-h-8 items-center text-sm font-semibold text-ink underline underline-offset-4">
+                Liderlik tablosu
+              </Link>
+            </div>
+          </details>
+          {songToggle && (
+            <div className="pointer-events-auto max-w-full rounded-full border border-white/30 bg-paper px-3 text-ink shadow-lg">
+              {songToggle}
+            </div>
+          )}
         </div>
-        <details ref={help} className="pointer-events-auto">
-          <summary className={`flex min-h-9 list-none items-center gap-1.5 bg-slate-950/90 [&::-webkit-details-marker]:hidden ${TOOL_BUTTON}`}>
-            <Gamepad2 aria-hidden className="size-4 text-sky-300" />
-            Kontroller
-          </summary>
-          <div className="absolute inset-x-2 top-full z-10 mt-2 max-h-[min(45dvh,26rem)] overflow-y-auto overscroll-contain rounded-xl border border-white/20 bg-paper p-4 text-ink shadow-xl min-[520px]:right-2 min-[520px]:left-auto min-[520px]:w-80">
-            {controls}
-            <Link href="/liderlik?oyun=f16" className="mt-3 inline-flex min-h-8 items-center text-sm font-semibold text-ink underline underline-offset-4">
-              Liderlik tablosu
-            </Link>
-          </div>
-        </details>
-        {songToggle && (
-          <div className="pointer-events-auto rounded-full border border-white/30 bg-paper px-3 text-ink shadow-lg">
-            {songToggle}
-          </div>
-        )}
       </div>
 
       <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950 via-slate-950/75 to-transparent px-[max(0.65rem,env(safe-area-inset-left))] pt-12 short:pt-7 ${avoidSongDock ? "pb-20 min-[1050px]:pr-64 min-[1050px]:pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}>
