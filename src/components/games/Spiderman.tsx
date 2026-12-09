@@ -78,6 +78,7 @@ const RUN = 10;
 const SPRINT = 16;
 /** distance from a wall's plane to the hero's reference point while on it */
 const WALL_R = 0.45;
+const SWING_COLLISION_RADIUS = 0.42;
 const CRAWL = 5.5;
 const WALL_RUN = 15;
 /** web strand flight speed (m/s): the rope only pulls once it has arrived */
@@ -715,7 +716,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         _arcVel.x += lateral * hz;
         _arcVel.z -= lateral * hx;
       }
-      if (aabbCollide(_arcPos.x, _arcPos.z, WALL_R + 0.3, solids.list, _arcPos.y + 0.05)) return true;
+      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) return true;
       const past = (_arcPos.x - x) * hx + (_arcPos.z - z) * hz;
       if (t > 0.4 && _arcPos.y + COM_H > y - 1.5) break;
       if (t > arrive + 0.3 && past > 0 &&
@@ -1703,7 +1704,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (s.vel.length() > MAX_SPEED) s.vel.setLength(MAX_SPEED);
 
     // walls (volumes spanning the hero's height): climb or bump
-    const col = aabbCollide(s.pos.x, s.pos.z, 0.42, solids.list, s.pos.y + 0.05);
+    const col = aabbCollide(s.pos.x, s.pos.z, SWING_COLLISION_RADIUS, solids.list, s.pos.y + 0.05);
     if (col && solids.props.has(col.building) && col.building.h - s.pos.y < 1.7 && !s.web && s.vel.y <= 0.5) {
       // knee-high rooftop unit: hop up onto it
       _old.copy(s.pos);
