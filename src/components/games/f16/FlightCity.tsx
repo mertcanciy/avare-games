@@ -104,7 +104,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     mesh.position.set(x, y, 0);
     mesh.rotation.x = groundNormal;
     mesh.scale.set(w, d, 1);
-    mesh.receiveShadow = material !== outside;
+    mesh.receiveShadow = material === roads;
     root.add(mesh);
     return geo;
   }
