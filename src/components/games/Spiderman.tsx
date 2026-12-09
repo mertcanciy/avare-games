@@ -1854,7 +1854,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
             if (s.web) s.tapT = 0;
             else jump(0); // nothing to web (high roof, open sky): just jump
           }
-        } else if (wantWeb && !s.holding && !s.webLock && !s.zip) attachWeb(looking);
+        } else if (wantWeb && !s.holding && !s.webLock && !s.zip && s.chainYaw === null) attachWeb(looking);
         if (!wantWeb && s.holding) {
           if (s.tapT >= 0) {
             // a tap (still within TAP_WINDOW, so still low): drop the web without a boost and jump instead
@@ -1902,6 +1902,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (started) {
       s.acc += dt;
       while (s.acc >= SUB) {
+        if (wantWeb && s.chainYaw !== null && !s.holding && !s.webLock && !s.wall && !s.zip && s.chargeT < 0) {
+          attachWeb(looking);
+        }
         s.prevPos.copy(s.pos);
         step(SUB, k);
         s.acc -= SUB;
