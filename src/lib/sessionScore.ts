@@ -20,6 +20,8 @@ interface Session {
   playingSince: number;
   beaconPoints: number;
   beaconMs: number;
+  sendingPoints: number;
+  sendingMs: number;
   inFlight: Promise<boolean> | null;
 }
 
@@ -27,7 +29,7 @@ let session: Session | null = null;
 const listeners = new Set<() => void>();
 
 export function beginSession(slug: GameSlug) {
-  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, beaconPoints: 0, beaconMs: 0, inFlight: null };
+  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, beaconPoints: 0, beaconMs: 0, sendingPoints: 0, sendingMs: 0, inFlight: null };
   emit();
 }
 
@@ -65,7 +67,7 @@ export function flushScore(beacon = false): Promise<void> {
 }
 
 async function send(s: Session, token: string, beacon: boolean): Promise<void> {
-  if (s.inFlight) {
+  if (!beacon && s.inFlight) {
     if (await s.inFlight) await send(s, token, beacon);
     return;
   }
@@ -75,8 +77,8 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     s.playingSince = now;
   }
   const played = s.playMs;
-  const points = Math.round(s.earned - s.reported - s.beaconPoints);
-  const ms = played - s.reportedMs - s.beaconMs;
+  const points = Math.round(s.earned - s.reported - s.beaconPoints - s.sendingPoints);
+  const ms = played - s.reportedMs - s.beaconMs - s.sendingMs;
   if (points <= 0 || ms <= 0) return;
   const body = JSON.stringify({ game: s.game, points, seconds: ms / 1000, token });
   if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
@@ -85,7 +87,9 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     return;
   }
 
-  s.inFlight = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
+  s.sendingPoints += points;
+  s.sendingMs += ms;
+  const request = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
     .then(async (response) => {
       if (!response.ok) return false;
       const { added } = await response.json();
@@ -97,10 +101,15 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     })
     .catch(() => false)
     .finally(() => {
-      s.inFlight = null;
+      s.sendingPoints -= points;
+      s.sendingMs -= ms;
       if (s === session) emit();
     });
-  await s.inFlight;
+  const previous = s.inFlight;
+  const pending = previous ? Promise.all([previous, request]).then(([a, b]) => a || b) : request;
+  s.inFlight = pending;
+  await pending;
+  if (s.inFlight === pending) s.inFlight = null;
 }
 
 export function subscribeSession(cb: () => void) {
