@@ -684,7 +684,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const rightClear = raycastBuildings(_origin, _right, 12, city.buildings)?.dist ?? 12;
     const leftClear = raycastBuildings(_origin, _tmp.copy(_right).negate(), 12, city.buildings)?.dist ?? 12;
     const targetReach = s.onGround ? 21 : 24;
-    const maxReach = s.pos.y > SKY_ANCHOR_MAX_Y ? 95 : 75;
+    const canUseSkyAnchor = s.pos.y <= SKY_ANCHOR_MAX_Y;
+    const maxReach = canUseSkyAnchor ? 75 : 95;
     let bestScore = -Infinity;
     for (let e = 0; e < 5; e++) {
       const elev = 0.5 + e * 0.2; // 29°..74°
@@ -702,7 +703,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         const dx = hit.point.x - _origin.x;
         const dz = hit.point.z - _origin.z;
         const horiz = Math.hypot(dx, dz) + 1e-3;
-        if (s.onGround && horiz > 30) continue;
+        if (s.onGround && canUseSkyAnchor && horiz > 30) continue;
         const ahead = (dx * hx + dz * hz) / horiz;
         if (ahead < 0.66 || ahead * horiz < 11) continue;
         const side = (dx * _right.x + dz * _right.z) / horiz;
@@ -739,7 +740,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       return true;
     }
     // no building in reach (open sky / high above roofs): forgiving sky anchor
-    if (s.pos.y > SKY_ANCHOR_MAX_Y) return false;
+    if (!canUseSkyAnchor) return false;
     normal.set(0, 0, 0);
     const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
     const skyReach = s.onGround ? 16 : 24;
