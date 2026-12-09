@@ -696,6 +696,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     camFollowReturn: false,
     yawOffset: 0,
     wasLocked: false,
+    wasManualLook: false,
     lastHud: null as Hud | null,
     facing: Math.PI, // hero yaw (atan2(x,z)); π → facing -Z
     flipT: -1,
@@ -1167,6 +1168,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.visOff.set(0, 0, 0);
     s.camYaw = spawn.yaw;
     s.camFollowReturn = false;
+    s.wasManualLook = false;
     s.camSwing = 0;
     s.facing = Math.PI;
     s.camInit = false;
@@ -1757,8 +1759,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const touchIdle = touch && (stickTurn !== 0 || now - lastLook.current > 1400);
     const manual = lockedRef.current && !touchIdle;
     const looking = manual && (!touch || now - lastLook.current < 700);
-    if (manual || stickTurn || s.onGround || s.web || s.wall || s.zip || s.wings) {
+    const freeFollow = !stickTurn && !s.onGround && !s.web && !s.wall && !s.zip && !s.wings;
+    if (manual || !freeFollow) {
       s.camFollowReturn = false;
+    } else if (s.wasManualLook) {
+      s.camFollowReturn = true;
     }
     if (lockedRef.current) {
       if (!s.wasLocked) s.yawOffset = s.camYaw - yaw.current;
@@ -1801,6 +1806,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       }
     }
     s.wasLocked = lockedRef.current;
+    s.wasManualLook = manual;
 
     // ---- input ----
     const wantWeb = k.has("Space") || k.has("KeyE") || mouseDown.current;
