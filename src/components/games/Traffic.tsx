@@ -27,6 +27,7 @@ const EYE_Y = 1.09;
 const PLAYER_HALF_W = 0.95;
 const PLAYER_HALF_L = 2.25;
 const HEADLIGHT_CLEAR_DISTANCE = 20;
+const HEADLIGHT_RECOVERY_RATE = 6;
 const _tmp = new THREE.Vector3();
 const _tmp2 = new THREE.Vector3();
 
@@ -91,6 +92,7 @@ function laneFree(cars: TrafficCar[], c: TrafficCar, nl: number, px: number, pz:
 function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => void }) {
   const keys = useKeys();
   const headlight = useRef<THREE.SpotLight>(null);
+  const headlightScale = useRef(1);
   const headTarget = useMemo(() => new THREE.Object3D(), []);
   const beam = useRef<THREE.Mesh>(null);
   const sparks = useRef<ParticleHandle>(null);
@@ -108,6 +110,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
   );
   const playerCar = useRef<CarHandle>(null);
   const cockpitVisible = useRef(true);
+  const crashViewActive = useRef(false);
   const beamMat = useRef<THREE.MeshBasicMaterial>(null);
   /** 0..1 high beams (selektör), read by the dashboard tell-tale */
   const highBeam = useRef(0);
@@ -497,10 +500,17 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     }
 
     if (headlight.current) {
-      const beamScale = (headlightRange / HEADLIGHT_CLEAR_DISTANCE) ** 2;
+      const targetScale = (headlightRange / HEADLIGHT_CLEAR_DISTANCE) ** 2;
+      const previousScale = headlightScale.current;
+      const easedScale = targetScale < previousScale
+        ? targetScale
+        : THREE.MathUtils.damp(previousScale, targetScale, HEADLIGHT_RECOVERY_RATE, rawDt);
+      const beamScale = targetScale === 1 && 1 - easedScale < 0.01 ? 1 : easedScale;
+      headlightScale.current = beamScale;
       headlight.current.intensity = (420 + hb * 900 * beamScale) * beamScale;
     }
     const crashView = !debugCam && (s.crashT > 0 || cockpitBlocked);
+    crashViewActive.current = crashView;
     cockpitVisible.current = !crashView && !debugCam;
     if (crashView) {
       cam.position.set(s.px, 9, s.pz + 8);
@@ -608,7 +618,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
   return (
     <>
       <WorldAtmosphere preset="night" focus={focus} />
-      <Highway zRef={playerZ} shiftRef={shift} />
+      <Highway zRef={playerZ} shiftRef={shift} crashViewRef={crashViewActive} />
 
       {/* player's headlights */}
       <spotLight ref={headlight} color="#e4ecff" intensity={420} distance={110} angle={0.42} penumbra={0.6} decay={1.5} target={headTarget} />

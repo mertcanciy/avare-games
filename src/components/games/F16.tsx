@@ -263,21 +263,18 @@ function F16Scene({
   reticle: React.RefObject<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>;
 }) {
   const photo = useMemo(() => readPhoto(), []);
-  const city = useMemo(() => {
-    const city = generateCity({
+  const city = useMemo(
+    () => generateCity({
       blocks: 16,
       blockSize: 70,
       roadWidth: 26,
       seed: 11,
       maxHeight: 175,
       towerChance: 0.2,
-    });
-    const sceneryStart = city.bounds.max + RETURN_MARGIN + 60;
-    city.skyline = city.skyline.filter((b) =>
-      Math.max(Math.abs(b.x) - b.w / 2, Math.abs(b.z) - b.d / 2) > sceneryStart
-    );
-    return city;
-  }, []);
+      skyline: false,
+    }),
+    []
+  );
   const returnBoundary = city.bounds.max + RETURN_MARGIN;
   const outsideFlightArea = (pos: THREE.Vector3) => Math.max(Math.abs(pos.x), Math.abs(pos.z)) > returnBoundary;
   const route = useMemo(() => makeRingRoute(city), [city]);
@@ -339,6 +336,7 @@ function F16Scene({
     bannerT: 0,
     acc: 0,
     hudT: 0,
+    lastHudEdge: false,
     hudCanvasT: 0,
     camInit: false,
     shake: 0,
@@ -713,8 +711,10 @@ function F16Scene({
 
     // ---- DOM HUD 10 Hz ----
     s.hudT += dt;
-    if (s.hudT > 0.1) {
+    const outside = outsideFlightArea(s.pos);
+    if (s.hudT > 0.1 || outside !== s.lastHudEdge) {
       s.hudT = 0;
+      s.lastHudEdge = outside;
       const nh: Hud = {
         speed: Math.round(s.speed * 3.6),
         alt: Math.round(s.pos.y),
@@ -730,8 +730,7 @@ function F16Scene({
         bannerText: s.bannerText,
         stall: s.stall,
         g: Math.round(s.g * 10) / 10,
-        // match the point where the jet actually starts turning back
-        edge: outsideFlightArea(s.pos),
+        edge: outside,
       };
       const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${nh.rings}|${nh.combo}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}|${nh.edge}`;
       if (key !== s.lastHud) {
