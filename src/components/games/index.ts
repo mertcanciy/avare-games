@@ -2,11 +2,12 @@
 
 import dynamic from "next/dynamic";
 import { GameSlug } from "@/lib/games";
+import type { PlaneId, PreviewCamera } from "./f16/planes";
 
 export const GAME_COMPONENTS: Record<
   GameSlug,
   React.ComponentType<{ started: boolean }>
-> = {
+> & { f16: React.ComponentType<F16GameProps> } = {
   spiderman: dynamic(() => import("./Spiderman"), {
     ssr: false,
     loading: () => null,
@@ -23,4 +24,10 @@ export const GAME_COMPONENTS: Record<
     ssr: false,
     loading: () => null,
   }),
+};
+
+type F16GameProps = {
+  started: boolean;
+  planeId?: PlaneId;
+  previewCamera?: PreviewCamera;
 };

@@ -20,21 +20,23 @@ class InputKeys extends Set<string> {
 }
 
 /** Set of currently-pressed KeyboardEvent.code values in a ref (no re-renders). */
-export function useKeys(): RefObject<Set<string>> {
+export function useKeys(enabled = true): RefObject<Set<string>> {
   const keys = useRef<Set<string>>(new InputKeys());
 
   useEffect(() => {
+    if (!enabled) return;
+    const input = keys.current;
     const down = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
       if (PREVENT.has(e.code)) e.preventDefault();
-      keys.current.add(e.code);
+      input.add(e.code);
     };
     const up = (e: KeyboardEvent) => {
-      keys.current.delete(e.code);
+      input.delete(e.code);
     };
     const clear = () => {
-      keys.current.clear();
+      input.clear();
       releaseAllVirtual();
     };
     window.addEventListener("keydown", down);
@@ -46,8 +48,9 @@ export function useKeys(): RefObject<Set<string>> {
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", clear);
       document.removeEventListener("visibilitychange", clear);
+      input.clear();
     };
-  }, []);
+  }, [enabled]);
 
   return keys;
 }

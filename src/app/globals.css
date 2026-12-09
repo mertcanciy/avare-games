@@ -296,6 +296,28 @@
     padding-left: calc(1rem + 358px + 1rem) !important;
     padding-right: calc(1rem + 358px + 1rem) !important;
   }
+
+  [data-song-open="f16"]:has(.flight-menu-toolbar) {
+    --song-dock-video-width: clamp(200px, 100vw - 13.5rem, 356px);
+  }
+
+  [data-song-open="f16"] .hud-avoid-song.flight-menu-toolbar {
+    top: max(4rem, env(safe-area-inset-top));
+    padding-left: 0.5rem !important;
+    padding-right: calc(var(--song-dock-video-width, 356px) + 2rem) !important;
+  }
+
+  [data-song-open="f16"] .flight-menu-tools {
+    margin-inline: 0;
+    justify-content: flex-start;
+  }
+
+  @media (max-width: 380px) {
+    [data-song-open="f16"] .hud-avoid-song.flight-menu-toolbar {
+      top: 20rem;
+      padding-right: 0.5rem !important;
+    }
+  }
 }
 
 /* touch stick pushed to its rim (touch/Stick.tsx): the ring turns record-label red */

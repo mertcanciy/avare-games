@@ -126,7 +126,7 @@ export default function SongDock() {
           </button>
         </div>
         {/* YouTube asks for at least 200×200 */}
-        <div ref={box} className="h-[200px] w-[356px] bg-ink" />
+        <div ref={box} className="h-[200px] w-[var(--song-dock-video-width,356px)] bg-ink" />
         {statusLine}
       </div>
 

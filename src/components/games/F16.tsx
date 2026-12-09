@@ -12,13 +12,14 @@ import { useIsTouch } from "./shared/useDevice";
 import Rings, { type RingData, ringHit } from "./shared/Rings";
 import Particles, { type ParticleHandle } from "./shared/Particles";
 import { HudStack, HudStat, HudCenter, HudBanner, HudModal, HudBar, HudHint, HudEdge } from "./shared/GameHud";
-import Jet, { makeJetControls } from "./f16/Jet";
+import Aircraft from "./f16/Aircraft";
+import { makeJetControls } from "./f16/Jet";
 import Cockpit, { EYE, makeHudData } from "./f16/Cockpit";
 import Explosion, { type ExplosionHandle } from "./f16/Explosion";
 import FlightCity from "./f16/FlightCity";
 import { COURSE_GRID, createFlightCity } from "./f16/city";
 import { Ribbon } from "./f16/Ribbon";
-import { WINGTIP, zs } from "./f16/jetGeometry";
+import { DEFAULT_PLANE, PLANES, type PlaneId, type PreviewCamera } from "./f16/planes";
 import { getGame } from "@/lib/games";
 import { trackScore } from "@/lib/sessionScore";
 
@@ -30,6 +31,14 @@ const RING_R = 10;
 const CRASH_RESET = 3.2;
 const RETURN_MARGIN = 260;
 const RETURN_WARNING_CLEARANCE = 30;
+const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
+const SHOWCASE_HEADING = 0.48;
+const SHOWCASE_VIEWS: Record<PreviewCamera, { angle: number; elevation: number; distance: number }> = {
+  orbit: { angle: 0.93, elevation: 0.33, distance: 35 },
+  front: { angle: 0.16, elevation: 0.15, distance: 32 },
+  wing: { angle: -1.16, elevation: 0.56, distance: 34 },
+  side: { angle: 1.61, elevation: 0.24, distance: 38 },
+};
 
 /* scratch objects (no allocations in the frame loop) */
 const _v = new THREE.Vector3();
@@ -154,16 +163,6 @@ function placeReticle(el: HTMLDivElement | null, cam: THREE.Camera, dir: THREE.V
   if (vis) el.style.transform = `translate(${((_p.x + 1) / 2) * 100}vw, ${((1 - _p.y) / 2) * 100}vh)`;
 }
 
-/* jet-local sample points used for collision (x, y, z) */
-const PROBES: [number, number, number, number][] = [
-  // x, y, z, radius
-  [0, 0, 6.8, 0.8], // nose
-  [4.7, -0.1, -4.0, 0.6], // port wingtip
-  [-4.7, -0.1, -4.0, 0.6], // starboard wingtip
-  [0, 3.1, -6.2, 0.6], // fin tip
-  [0, -1.1, 2.0, 0.6], // intake belly
-];
-
 interface Hud {
   speed: number;
   alt: number;
@@ -257,11 +256,15 @@ function makeRingRoute() {
 /* ---------------------------------------------------------------- scene */
 function F16Scene({
   started,
+  planeId,
+  previewCamera,
   onHud,
   reticle,
   warningRef,
 }: {
   started: boolean;
+  planeId: PlaneId;
+  previewCamera?: PreviewCamera;
   onHud: (h: Hud) => void;
   reticle: React.RefObject<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>;
   warningRef: React.RefObject<HTMLDivElement | null>;
@@ -273,18 +276,28 @@ function F16Scene({
   const route = useMemo(() => makeRingRoute(), []);
   const ringsRef = useRef<RingData[]>(route.rings);
 
-  const keys = useKeys();
+  const keys = useKeys(started);
   const edge = useMemo(() => makeEdge(), []);
   // touch flies with the on-screen stick, not by dragging the view
   const touch = useMemo(() => isTouchDevice(), []);
-  const { yaw: lookYaw, pitch: lookPitch, locked } = usePointerLook(AIM.sensitivity, 1e6, true, !touch);
+  const { yaw: lookYaw, pitch: lookPitch, locked } = usePointerLook(AIM.sensitivity, 1e6, started, started && !touch);
   const lockedRef = useRef(false);
   useEffect(() => {
     lockedRef.current = locked;
   }, [locked]);
 
   const jet = useRef<THREE.Group>(null);
+  const cockpitRig = useRef<THREE.Group>(null);
+  const activePlane = useRef(DEFAULT_PLANE);
   const controls = useRef(makeJetControls());
+  const showcase = useRef({
+    ready: false,
+    time: 0,
+    angle: 0,
+    elevation: 0,
+    distance: 0,
+    look: new THREE.Vector3(),
+  });
   const hudData = useRef(makeHudData());
   const focus = useRef(new THREE.Vector3());
   const boom = useRef<ExplosionHandle>(null);
@@ -444,6 +457,37 @@ function F16Scene({
     const s = st.current;
     const cam = camera as THREE.PerspectiveCamera;
     const dt = Math.min(rawDt, 1 / 30);
+    if (!started && previewCamera && !photo) {
+      const view = SHOWCASE_VIEWS[previewCamera];
+      const p = showcase.current;
+      p.time += dt;
+      const angle = view.angle + SHOWCASE_HEADING + (previewCamera === "orbit" ? Math.sin(p.time * 0.3) * 0.48 : 0);
+      const blend = p.ready ? 1 - Math.exp(-dt * 4) : 1;
+      p.angle += THREE.MathUtils.euclideanModulo(angle - p.angle + Math.PI, 2 * Math.PI) * blend - Math.PI * blend;
+      p.elevation = THREE.MathUtils.lerp(p.elevation, view.elevation, blend);
+      p.distance = THREE.MathUtils.lerp(p.distance, view.distance * Math.max(1, 0.9 / cam.aspect), blend);
+      const y = Math.sin(p.time * 1.15) * 0.65;
+      if (jet.current) {
+        jet.current.position.copy(SHOWCASE_CENTER);
+        jet.current.position.y += y;
+        jet.current.rotation.set(Math.sin(p.time * 0.68) * 0.035, SHOWCASE_HEADING, Math.sin(p.time * 0.83) * 0.12, "YXZ");
+      }
+      controls.current.throttle = 0.3;
+      focus.current.copy(SHOWCASE_CENTER);
+      const horizontal = Math.cos(p.elevation) * p.distance;
+      cam.position.set(Math.sin(p.angle) * horizontal, Math.sin(p.elevation) * p.distance, Math.cos(p.angle) * horizontal).add(SHOWCASE_CENTER);
+      p.look.lerp(_look.copy(SHOWCASE_CENTER).addScaledVector(WORLD_UP, y * 0.7), blend);
+      cam.up.copy(WORLD_UP);
+      cam.lookAt(p.look);
+      cam.fov = 36;
+      cam.updateProjectionMatrix();
+      p.ready = true;
+      return;
+    }
+
+    const plane = PLANES[activePlane.current];
+    const eye = plane.cockpitOffset;
+    cockpitRig.current?.position.set(eye[0] - EYE.x, eye[1] - EYE.y, eye[2] - EYE.z);
     const k = keys.current;
     const cand = candRef.current;
     const active = started || !!photo;
@@ -567,14 +611,16 @@ function F16Scene({
     if (trailOn && jet.current) {
       const m = jet.current.matrixWorld;
       jet.current.updateMatrixWorld();
-      _p.set(WINGTIP.x, WINGTIP.y, zs(WINGTIP.s)).applyMatrix4(m);
+      _p.set(...plane.wingtips[0]).applyMatrix4(m);
       ribbons.tipL.push(_p, gK);
-      _p.set(-WINGTIP.x, WINGTIP.y, zs(WINGTIP.s)).applyMatrix4(m);
+      _p.set(...plane.wingtips[1]).applyMatrix4(m);
       ribbons.tipR.push(_p, gK);
-      _p.set(0.95, 0.15, zs(7.6)).applyMatrix4(m);
-      ribbons.lerxL.push(_p, vap);
-      _p.set(-0.95, 0.15, zs(7.6)).applyMatrix4(m);
-      ribbons.lerxR.push(_p, vap);
+      if (plane.vapour) {
+        _p.set(...plane.vapour[0]).applyMatrix4(m);
+        ribbons.lerxL.push(_p, vap);
+        _p.set(...plane.vapour[1]).applyMatrix4(m);
+        ribbons.lerxR.push(_p, vap);
+      }
     }
 
     // ---- camera ----
@@ -597,7 +643,7 @@ function F16Scene({
       cam.up.lerp(WORLD_UP, Math.min(1, dt * 3));
       cam.lookAt(s.pos);
     } else if (s.cockpit) {
-      cam.position.copy(EYE).applyQuaternion(s.q).add(s.pos);
+      cam.position.set(...eye).applyQuaternion(s.q).add(s.pos);
       // the head looks at the aim (mouse flying works like the chase camera);
       // flying the jet directly (arrows / touch: the aim is the nose), the view
       // is simply the jet's and rolls with it
@@ -692,8 +738,8 @@ function F16Scene({
         if (_v.dot(_fwd) < 0 || d2 > best) continue;
         best = d2;
         _v.applyQuaternion(_qInv);
-        h.cueX = THREE.MathUtils.radToDeg(Math.atan2(-_v.x, _v.z));
-        h.cueY = THREE.MathUtils.radToDeg(Math.atan2(_v.y - EYE.y, _v.z));
+        h.cueX = THREE.MathUtils.radToDeg(Math.atan2(eye[0] - _v.x, _v.z));
+        h.cueY = THREE.MathUtils.radToDeg(Math.atan2(_v.y - eye[1], _v.z));
       }
     }
 
@@ -879,8 +925,7 @@ function F16Scene({
       }
 
       // ---- collisions: probes on the airframe vs building volumes / ground ----
-      for (let i = 0; i < PROBES.length; i++) {
-        const pr = PROBES[i];
+      for (const pr of plane.collision) {
         _p.set(pr[0], pr[1], pr[2]).applyQuaternion(stt.q).add(stt.pos);
         if (_p.y < 0.4) {
           stt.pos.y = Math.max(stt.pos.y, 1);
@@ -943,8 +988,10 @@ function F16Scene({
       <WorldAtmosphere preset={PRESET} focus={focus} shadowSize={250} />
       <FlightCity city={city} night={night} />
       <group ref={jet}>
-        <Jet controls={controls} />
-        <Cockpit data={hudData} active={controls} />
+        <Aircraft planeId={planeId} controls={controls} activePlane={activePlane} />
+        <group ref={cockpitRig}>
+          <Cockpit data={hudData} active={controls} />
+        </group>
       </group>
       <primitive object={ribbons.tipL.mesh} />
       <primitive object={ribbons.tipR.mesh} />
@@ -958,7 +1005,11 @@ function F16Scene({
   );
 }
 
-export default function F16({ started }: { started: boolean }) {
+export default function F16({ started, planeId = DEFAULT_PLANE, previewCamera }: {
+  started: boolean;
+  planeId?: PlaneId;
+  previewCamera?: PreviewCamera;
+}) {
   const [hud, setHud] = useState<Hud>({
     speed: 0,
     alt: 0,
@@ -976,6 +1027,7 @@ export default function F16({ started }: { started: boolean }) {
     g: 1,
   });
   const photoMode = useMemo(() => readPhoto() !== null, []);
+  const showHud = started || !previewCamera || photoMode;
   const touch = useIsTouch();
   const reticle = useRef<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>({ aim: null, nose: null });
   const warningRef = useRef<HTMLDivElement>(null);
@@ -995,7 +1047,9 @@ export default function F16({ started }: { started: boolean }) {
   // the 3D tree must not re-render with every HUD update (≈10×/s)
   const dpr = useCanvasDpr();
   const frameloop = useSceneFrameloop();
-  const scene = useMemo(() => <F16Scene started={started} onHud={setHud} reticle={reticle} warningRef={warningRef} />, [started, reticle]);
+  const scene = useMemo(() => (
+    <F16Scene started={started} planeId={planeId} previewCamera={previewCamera} onHud={setHud} reticle={reticle} warningRef={warningRef} />
+  ), [started, planeId, previewCamera, reticle]);
   return (
     <div className="absolute inset-0">
       {/* reticles are positioned every frame from the scene (see F16Scene) */}
@@ -1023,7 +1077,7 @@ export default function F16({ started }: { started: boolean }) {
       <Canvas shadows="percentage" frameloop={frameloop} dpr={dpr} gl={CANVAS_GL} resize={CANVAS_RESIZE} camera={{ fov: 62, near: 0.2, far: 4500 }}>
         {scene}
       </Canvas>
-      <HudStack>
+      {showHud && <HudStack>
         <HudStat label="Skor" value={`${hud.score}`} accent={ACCENT} sub={hud.combo > 1 ? `×${hud.combo} kombo` : undefined} />
         <HudStat label="Halka" value={`${hud.rings}/${RING_COUNT}`} accent="#0ea5e9" />
         <HudStat
@@ -1035,10 +1089,10 @@ export default function F16({ started }: { started: boolean }) {
         <HudStat label="İrtifa" value={`${hud.alt} m`} accent={hud.lowPass ? "#f97316" : "#6b6880"} sub={hud.lowPass ? "alçak uçuş bonusu" : undefined} />
         {/* touch: the throttle lever shows it */}
         {!touch && <HudBar label="Gaz" value={hud.throttle} accent="#f97316" />}
-      </HudStack>
-      {hud.bannerId > 0 && <HudBanner keyId={hud.bannerId} text={hud.bannerText} accent="#0ea5e9" />}
+      </HudStack>}
+      {showHud && hud.bannerId > 0 && <HudBanner keyId={hud.bannerId} text={hud.bannerText} accent="#0ea5e9" />}
       {started && !photoMode && <HudEdge show={false} visibilityRef={warningRef} text="Şehrin dışındasın, uçak geri dönüyor." />}
-      {hud.crashed && !photoMode && (
+      {showHud && hud.crashed && !photoMode && (
         <HudModal
           title="Çakıldın!"
           accent="#e11d48"
