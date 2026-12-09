@@ -28,6 +28,7 @@ const RING_COUNT = 22;
 const RING_R = 10;
 const CRASH_RESET = 3.2;
 const RETURN_MARGIN = 260;
+const RETURN_WARNING_CLEARANCE = 30;
 
 /* scratch objects (no allocations in the frame loop) */
 const _v = new THREE.Vector3();
@@ -177,7 +178,6 @@ interface Hud {
   bannerText: string;
   stall: boolean;
   g: number;
-  edge: boolean;
 }
 
 interface PhotoOpts {
@@ -257,10 +257,12 @@ function F16Scene({
   started,
   onHud,
   reticle,
+  warningRef,
 }: {
   started: boolean;
   onHud: (h: Hud) => void;
   reticle: React.RefObject<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>;
+  warningRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const photo = useMemo(() => readPhoto(), []);
   const city = useMemo(
@@ -276,7 +278,7 @@ function F16Scene({
     []
   );
   const returnBoundary = city.bounds.max + RETURN_MARGIN;
-  const outsideFlightArea = (pos: THREE.Vector3) => Math.max(Math.abs(pos.x), Math.abs(pos.z)) > returnBoundary;
+  const distanceToEdge = (pos: THREE.Vector3) => returnBoundary - Math.max(Math.abs(pos.x), Math.abs(pos.z));
   const route = useMemo(() => makeRingRoute(city), [city]);
   const ringsRef = useRef<RingData[]>(route.rings);
 
@@ -336,7 +338,7 @@ function F16Scene({
     bannerT: 0,
     acc: 0,
     hudT: 0,
-    lastHudEdge: false,
+    returnWarning: false,
     hudCanvasT: 0,
     camInit: false,
     shake: 0,
@@ -716,12 +718,19 @@ function F16Scene({
       }
     }
 
+    const warning = warningRef.current;
+    const clearance = distanceToEdge(s.pos);
+    s.returnWarning = started && !photo && !s.crashed &&
+      clearance < (s.returnWarning ? RETURN_WARNING_CLEARANCE : 0);
+    if (warning) {
+      const visibility = s.returnWarning ? "visible" : "hidden";
+      if (warning.style.visibility !== visibility) warning.style.visibility = visibility;
+    }
+
     // ---- DOM HUD 10 Hz ----
     s.hudT += dt;
-    const outside = outsideFlightArea(s.pos);
-    if (s.hudT > 0.1 || outside !== s.lastHudEdge) {
+    if (s.hudT > 0.1) {
       s.hudT = 0;
-      s.lastHudEdge = outside;
       const nh: Hud = {
         speed: Math.round(s.speed * 3.6),
         alt: Math.round(s.pos.y),
@@ -737,9 +746,8 @@ function F16Scene({
         bannerText: s.bannerText,
         stall: s.stall,
         g: Math.round(s.g * 10) / 10,
-        edge: outside,
       };
-      const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${nh.rings}|${nh.combo}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}|${nh.edge}`;
+      const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${nh.rings}|${nh.combo}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}`;
       if (key !== s.lastHud) {
         s.lastHud = key;
         onHud(nh);
@@ -879,7 +887,7 @@ function F16Scene({
       stt.pos.addScaledVector(_fwd, stt.speed * h);
 
       // soft world bounds: turn back toward the city
-      if (outsideFlightArea(stt.pos)) {
+      if (distanceToEdge(stt.pos) < 0) {
         _v.set(-stt.pos.x, 0, -stt.pos.z).normalize();
         const cross = _fwd.z * _v.x - _fwd.x * _v.z;
         stt.q.premultiply(_dq.setFromAxisAngle(WORLD_UP, (cross > 0 ? 1 : -1) * 1.0 * h)).normalize();
@@ -954,7 +962,7 @@ function F16Scene({
   return (
     <>
       <WorldAtmosphere preset={PRESET} focus={focus} shadowSize={250} />
-      <City city={city} night={night} />
+      <City city={city} night={night} outskirtFields />
       <group ref={jet}>
         <Jet controls={controls} />
         <Cockpit data={hudData} active={controls} />
@@ -987,11 +995,11 @@ export default function F16({ started }: { started: boolean }) {
     bannerText: "",
     stall: false,
     g: 1,
-    edge: false,
   });
   const photoMode = useMemo(() => readPhoto() !== null, []);
   const touch = useIsTouch();
   const reticle = useRef<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>({ aim: null, nose: null });
+  const warningRef = useRef<HTMLDivElement>(null);
   const [locked, setLocked] = useState(false);
   // touch: the how-to line only for the first seconds of play
   const [hintGone, setHintGone] = useState(false);
@@ -1008,7 +1016,7 @@ export default function F16({ started }: { started: boolean }) {
   // the 3D tree must not re-render with every HUD update (≈10×/s)
   const dpr = useCanvasDpr();
   const frameloop = useSceneFrameloop();
-  const scene = useMemo(() => <F16Scene started={started} onHud={setHud} reticle={reticle} />, [started, reticle]);
+  const scene = useMemo(() => <F16Scene started={started} onHud={setHud} reticle={reticle} warningRef={warningRef} />, [started, reticle]);
   return (
     <div className="absolute inset-0">
       {/* reticles are positioned every frame from the scene (see F16Scene) */}
@@ -1050,7 +1058,7 @@ export default function F16({ started }: { started: boolean }) {
         {!touch && <HudBar label="Gaz" value={hud.throttle} accent="#f97316" />}
       </HudStack>
       {hud.bannerId > 0 && <HudBanner keyId={hud.bannerId} text={hud.bannerText} accent="#0ea5e9" />}
-      <HudEdge show={started && !photoMode && !hud.crashed && hud.edge} text="Şehrin dışındasın, uçak geri dönüyor." />
+      {started && !photoMode && <HudEdge show={false} visibilityRef={warningRef} text="Şehrin dışındasın, uçak geri dönüyor." />}
       {hud.crashed && !photoMode && (
         <HudModal
           title="Çakıldın!"
