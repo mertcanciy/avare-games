@@ -218,6 +218,10 @@ const _bodyUp = new THREE.Vector3();
 const _bodyFwd = new THREE.Vector3();
 const _origin = new THREE.Vector3();
 const _best = new THREE.Vector3();
+const _arcPos = new THREE.Vector3();
+const _arcVel = new THREE.Vector3();
+const _arcRadial = new THREE.Vector3();
+const _arcTangent = new THREE.Vector3();
 const _rp = new THREE.Vector3();
 const _off = new THREE.Vector3();
 const _old = new THREE.Vector3();
@@ -664,6 +668,62 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
   }, [city, get]);
 
+  // Preview an unsteered chain through the front of the arc, using the same
+  // catch and reel as the live rope. Test only potential winning anchors.
+  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number) => {
+    const s = st.current;
+    const h = 1 / 60;
+    _arcPos.copy(s.pos);
+    _arcVel.copy(s.vel);
+    let len = Math.hypot(x - s.pos.x, y - s.pos.y - COM_H, z - s.pos.z);
+    const arrive = len / SWING_WEB_SPEED;
+    const maxLen = Math.max(7, Math.min(len, y - 8 - COM_H));
+    for (let t = h; t <= 4; t += h) {
+      _arcVel.y -= GRAV * h;
+      const speed = _arcVel.length();
+      _arcVel.multiplyScalar(1 - Math.min(0.5, 0.0016 * speed * h));
+      const catchK = THREE.MathUtils.smoothstep(t - arrive, 0, CATCH_TIME);
+      _arcRadial.set(_arcPos.x - x, _arcPos.y + COM_H - y, _arcPos.z - z);
+      if (t >= arrive) {
+        _arcRadial.normalize();
+        const bottom = Math.max(0, (-_arcRadial.y - 0.55) / 0.45);
+        if (bottom > 0 && speed < SWING_CRUISE && s.inY > 0) {
+          _arcTangent.copy(_arcVel).addScaledVector(_arcRadial, -_arcVel.dot(_arcRadial));
+          if (_arcTangent.lengthSq() > 0.25) {
+            _arcVel.addScaledVector(_arcTangent.normalize(), PUMP * s.inY * bottom * catchK * (1 - speed / SWING_CRUISE) * h);
+          }
+        }
+        const drag = Math.max(0, speed - SWING_DRAG_START) * 0.06 + Math.max(0, speed - SWING_CRUISE) * 0.19;
+        _arcVel.multiplyScalar(1 - Math.min(0.5, drag * catchK * h));
+        if (len > maxLen) len = Math.max(maxLen, len - (REEL + Math.min(8, (len - maxLen) * 1.5)) * h);
+      } else len = Math.max(1, _arcRadial.length());
+      _arcPos.addScaledVector(_arcVel, h);
+      _arcRadial.set(_arcPos.x - x, _arcPos.y + COM_H - y, _arcPos.z - z);
+      const dist = _arcRadial.length();
+      if (t >= arrive && dist > len) {
+        _arcRadial.divideScalar(dist);
+        _arcPos.addScaledVector(_arcRadial, (len - dist) * (1 - Math.exp(-(8 + 42 * catchK) * h)));
+        const outward = _arcVel.dot(_arcRadial);
+        if (outward > 0) {
+          const incoming = _arcVel.length();
+          const remaining = outward * Math.exp(-(7 + 35 * catchK) * h);
+          _arcVel.addScaledVector(_arcRadial, -outward)
+            .setLength(Math.sqrt(Math.max(0, incoming * incoming - remaining * remaining)))
+            .addScaledVector(_arcRadial, remaining);
+        }
+        const lateral = (-_arcVel.x * hz + _arcVel.z * hx) * (1 - Math.exp(-6 * catchK * h));
+        _arcVel.x += lateral * hz;
+        _arcVel.z -= lateral * hx;
+      }
+      if (aabbCollide(_arcPos.x, _arcPos.z, WALL_R + 0.3, solids.list, _arcPos.y + 0.05)) return true;
+      const past = (_arcPos.x - x) * hx + (_arcPos.z - z) * hz;
+      if (t > 0.4 && _arcPos.y + COM_H > y - 1.5) break;
+      if (t > arrive + 0.3 && past > 0 &&
+        ((_arcVel.y > 0 && past > dist * CHAIN_ANGLE) || _arcVel.x * hx + _arcVel.z * hz < 0.5)) break;
+    }
+    return false;
+  };
+
   /** Pick an anchor on a building face above and ahead (PS4-style). */
   const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, pathYaw: number): boolean => {
     const s = st.current;
@@ -728,7 +788,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           headOn * 14 -
           reelNeeded * 1.4 +
           (hv > 8 || turning ? side * prefer * sideWeight : side * prefer * 2);
-        if (score > bestScore) {
+        if (score > bestScore && (s.chainYaw === null || !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz))) {
           bestScore = score;
           _best.set(hit.point.x, ay, hit.point.z);
           normal.set(nn.x, nn.y, nn.z);
@@ -744,15 +804,19 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     normal.set(0, 0, 0);
     const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
     const skyReach = s.onGround ? 16 : 24;
-    out.copy(_origin).addScaledVector(_right, skySide * (s.onGround ? 5 : 8));
-    out.x += hx * skyReach;
-    out.y += s.onGround ? 24 : 32;
-    out.z += hz * skyReach;
-    // never let a sky anchor pull the hero out of the play area
     const lim = city.bounds.max - 25;
-    out.x = THREE.MathUtils.clamp(out.x, -lim, lim);
-    out.z = THREE.MathUtils.clamp(out.z, -lim, lim);
-    return true;
+    const sideReach = s.onGround ? 5 : 8;
+    const skyRise = s.onGround ? 24 : 32;
+    for (let i = 0; i < 4; i++) {
+      const side = i % 2 === 0 ? skySide : -skySide;
+      out.copy(_origin).addScaledVector(_right, side * sideReach);
+      // never let a sky anchor pull the hero out of the play area
+      out.x = THREE.MathUtils.clamp(out.x + hx * skyReach, -lim, lim);
+      out.y += skyRise + (i >= 2 ? 16 : 0);
+      out.z = THREE.MathUtils.clamp(out.z + hz * skyReach, -lim, lim);
+      if (s.chainYaw === null || !swingPathBlocked(out.x, out.y, out.z, hx, hz)) return true;
+    }
+    return false;
   };
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
