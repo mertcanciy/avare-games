@@ -76,7 +76,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
 
   useEffect(() => {
     const onHide = () => {
-      if (!touch && document.visibilityState === "hidden") void flushScore();
+      if (document.visibilityState === "hidden") void flushScore();
     };
     const onPageHide = (event: PageTransitionEvent) => void flushScore(!event.persisted);
     document.addEventListener("visibilitychange", onHide);
@@ -85,7 +85,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onPageHide);
     };
-  }, [touch]);
+  }, []);
 
   useEffect(() => {
     setPlaying(phase === "play");
