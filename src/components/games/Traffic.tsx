@@ -23,6 +23,9 @@ import { trackScore } from "@/lib/sessionScore";
 const ACCENT = getGame("traffic")!.accent;
 const SUB = 1 / 120;
 const MAX_SPEED = 62; // m/s ≈ 223 km/h
+const KEYBOARD_STEER_RATE = 16;
+const KEYBOARD_STEER_CENTER_RATE = 24;
+const STEER_FULL_SPEED = 5;
 const EYE_Y = 1.09;
 const PLAYER_HALF_W = 0.95;
 const PLAYER_HALF_L = 2.25;
@@ -125,6 +128,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     pz: 0,
     px: LANE_W,
     vx: 0,
+    analogSteering: false,
     speed: 20,
     score: 0,
     best: 0,
@@ -231,9 +235,11 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     const k = keys.current;
     s.t += dt;
     // steering input: on-screen wheel (analog) or keys (full left / right)
-    const inX = virtualSteer.active
+    const wheelActive = virtualSteer.active;
+    const inX = wheelActive
       ? virtualSteer.value
       : (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+    if (wheelActive || inX !== 0) s.analogSteering = wheelActive;
     const brake = k.has("KeyS") || k.has("ArrowDown") || k.has("Space");
 
     if (started) {
@@ -581,27 +587,25 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       else stt.speed = Math.max(0, stt.speed - 3 * h);
       if (stt.crashT > 0.8) stt.speed = Math.min(stt.speed, 14);
 
-      const agility = 7 + Math.min(4, stt.speed * 0.08);
-      stt.vx += (inX * agility - stt.vx) * Math.min(1, 9 * h);
-      stt.px += stt.vx * h;
+      const agility = (7 + Math.min(4, stt.speed * 0.08)) * Math.min(1, stt.speed / STEER_FULL_SPEED);
+      const targetVx = inX * agility;
+      if (stt.analogSteering) {
+        stt.vx += (targetVx - stt.vx) * Math.min(1, 9 * h);
+      } else {
+        const rate = inX === 0 || inX * stt.vx < 0 ? KEYBOARD_STEER_CENTER_RATE : KEYBOARD_STEER_RATE;
+        stt.vx = THREE.MathUtils.damp(stt.vx, targetVx, rate, h);
+      }
       const minX = -LANE_W * 0.35;
       const maxX = LANE_W * (LANES - 1) + LANE_W * 0.35;
-      if (stt.px < minX) {
-        stt.px = minX;
-        if (stt.vx < 0) {
-          stt.vx = -stt.vx * 0.2;
+      const nextX = stt.px + stt.vx * h;
+      if (nextX < minX || nextX > maxX) {
+        if (stt.px > minX && stt.px < maxX) {
           stt.shake = Math.max(stt.shake, 0.4);
           stt.speed *= 0.995;
         }
+        stt.vx = 0;
       }
-      if (stt.px > maxX) {
-        stt.px = maxX;
-        if (stt.vx > 0) {
-          stt.vx = -stt.vx * 0.2;
-          stt.shake = Math.max(stt.shake, 0.4);
-          stt.speed *= 0.995;
-        }
-      }
+      stt.px = THREE.MathUtils.clamp(nextX, minX, maxX);
       const moved = stt.speed * h;
       stt.pz -= moved;
       stt.distance += moved;
