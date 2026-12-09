@@ -910,10 +910,10 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
-  const attachWeb = (looking: boolean, k: Set<string>) => {
+  const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
     const s = st.current;
     const hv = Math.hypot(s.vel.x, s.vel.z);
-    const turn = steeringTurn(lateralInput(k), touch) || (!s.onGround && !looking && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
+    const turn = steeringTurn(lateralInput(k), touch) || (!s.onGround && !recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
     let heading = s.camYaw;
     if (hv > 6) {
       const velocityYaw = Math.atan2(-s.vel.x, -s.vel.z);
@@ -1796,7 +1796,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     // (a stick turn takes over from a recent camera drag)
     const touchIdle = touch && (stickTurn !== 0 || now - lastLook.current > 1400);
     const manual = lockedRef.current && !touchIdle;
-    const looking = manual && (!touch || now - lastLook.current < 700);
+    const recentLook = manual && now - lastLook.current < 700;
+    const looking = manual && (!touch || recentLook);
     const freeFollow = !stickTurn && !s.onGround && !s.web && !s.wall && !s.zip && !s.wings;
     if (manual || !freeFollow) {
       s.camFollowReturn = false;
@@ -1877,11 +1878,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           else {
             s.tapVx = s.vel.x;
             s.tapVz = s.vel.z;
-            attachWeb(looking, k);
+            attachWeb(looking, recentLook, k);
             if (s.web) s.tapT = 0;
             else jump(0); // nothing to web (high roof, open sky): just jump
           }
-        } else if (pressed && !s.holding && !s.webLock && !s.zip) attachWeb(looking, k);
+        } else if (pressed && !s.holding && !s.webLock && !s.zip) attachWeb(looking, recentLook, k);
         if (!wantWeb && s.holding) {
           if (s.tapT >= 0) {
             // a tap (still within TAP_WINDOW, so still low): drop the web without a boost and jump instead
