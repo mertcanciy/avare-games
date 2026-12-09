@@ -419,7 +419,7 @@ function DriftScene({
     const throttle = started && (k.has("KeyW") || k.has("ArrowUp") || (autoGas && !brakeHeld));
     const hb = started && k.has("Space");
     const nitroKey = started && (k.has("ShiftLeft") || k.has("ShiftRight"));
-    const nitroOn = nitroKey && !brakeHeld && s.nitro > 0.02;
+    const nitroOn = nitroKey && !brakeHeld && !hb && s.nitro > 0.02;
     s.nitroOn = nitroOn;
 
     if (started) {
