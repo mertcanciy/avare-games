@@ -455,6 +455,7 @@ function F16Scene({
       p.distance = THREE.MathUtils.lerp(p.distance, view.distance * Math.max(1, 0.9 / cam.aspect), blend);
       const y = Math.sin(p.time * 1.15) * 0.65;
       if (jet.current) {
+        jet.current.visible = true;
         jet.current.position.copy(SHOWCASE_CENTER);
         jet.current.position.y += y;
         jet.current.rotation.set(Math.sin(p.time * 0.68) * 0.035, SHOWCASE_HEADING, Math.sin(p.time * 0.83) * 0.12, "YXZ");
