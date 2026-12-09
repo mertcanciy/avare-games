@@ -910,10 +910,20 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
+  const turnRelativeToTravel = (turn: number) => {
+    if (!turn || (touch && virtualStick.active)) return turn;
+    const { camYaw, web, vel } = st.current;
+    if (vel.x * vel.x + vel.z * vel.z < 1) return turn;
+    const dx = web ? web.dx : -Math.sin(camYaw);
+    const dz = web ? web.dz : -Math.cos(camYaw);
+    return Math.sign(vel.x * dx + vel.z * dz) * turn;
+  };
+
   const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
     const s = st.current;
     const hv = Math.hypot(s.vel.x, s.vel.z);
-    const turn = steeringTurn(lateralInput(k), touch) || (!s.onGround && !recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
+    const turn = turnRelativeToTravel(steeringTurn(lateralInput(k), touch)) ||
+      (!s.onGround && !recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
     let heading = s.camYaw;
     if (hv > 6) {
       const velocityYaw = Math.atan2(-s.vel.x, -s.vel.z);
@@ -1568,9 +1578,10 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       s.inY = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
     }
     const turnIntent = steeringTurn(s.inX, touch);
+    const anchorTurn = turnRelativeToTravel(turnIntent);
     if (s.onGround || s.wall || s.zip) s.anchorTurnTime = 0;
-    else if (turnIntent) {
-      s.anchorTurn = Math.sign(turnIntent);
+    else if (anchorTurn) {
+      s.anchorTurn = Math.sign(anchorTurn);
       s.anchorTurnTime = ANCHOR_TURN_MEMORY;
     } else s.anchorTurnTime = Math.max(0, s.anchorTurnTime - h);
     if (stepSling(h, k)) return;
