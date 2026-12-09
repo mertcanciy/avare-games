@@ -40,13 +40,14 @@ const SUB = 1 / 120;
 const MAX_SPEED = 52;
 /** swing cruise speed (≈ 130 km/h): pumping fades out towards it, extra drag above it */
 const SWING_CRUISE = 36;
+const SWING_DRAG_START = 27;
 /** pump: tangential push at the bottom of the arc while the player pushes forward (m/s²) */
 const PUMP = 9;
 /** rope reel-in rate towards the safe length (m/s) */
-const REEL = 12;
+const REEL = 9;
 /** the hop off the ground into the first swing */
 const GROUND_LAUNCH_UP = 9;
-const GROUND_LAUNCH_FWD = 6;
+const GROUND_LAUNCH_FWD = 2;
 /*
  * Jump: on the ground / a roof the web button fires the web at once (so a held press
  * swings exactly as before), but letting go within TAP_WINDOW turns the press into a
@@ -81,6 +82,9 @@ const CRAWL = 5.5;
 const WALL_RUN = 15;
 /** web strand flight speed (m/s): the rope only pulls once it has arrived */
 const WEB_SPEED = 240;
+const SWING_WEB_SPEED = 1200;
+const CATCH_TIME = 0.22;
+const CHAIN_ANGLE = Math.sin(THREE.MathUtils.degToRad(26));
 const ZIP_RANGE = 95;
 
 /*
@@ -97,8 +101,8 @@ const CAM = {
   /** fov smoothing rate (1/s); the projection matrix is only rebuilt for a change above fovStep (deg) */
   fovRate: 3,
   fovStep: 0.05,
-  /** max roll into the rope's lateral pull (rad ≈ 6°) and the pull (m/s²) that reaches it */
-  rollMax: 0.105,
+  /** max roll into the rope's lateral pull (rad ≈ 4°) and the pull (m/s²) that reaches it */
+  rollMax: 0.075,
   rollAccel: 18,
   /** after an upward release the camera target follows this much slower for hangT seconds */
   hangT: 0.2,
@@ -549,6 +553,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     vel: new THREE.Vector3(),
     web: null as { anchor: THREE.Vector3; len: number; maxLen: number; t: number; arrive: number; hand: 0 | 1; dx: number; dz: number; still: number } | null,
     holding: false,
+    chainYaw: null as number | null,
     wall: null as WallState | null,
     zip: null as ZipState | null,
     sling: {
@@ -603,6 +608,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     camPitch: -0.12,
     camRoll: 0,
     camDist: 4,
+    camSwing: 0,
     camFov: CAM.fov,
     /** seconds left of the camera-target hang after a release */
     camHang: 0,
@@ -659,21 +665,13 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   }, [city, get]);
 
   /** Pick an anchor on a building face above and ahead (PS4-style). */
-  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3): boolean => {
+  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, pathYaw: number): boolean => {
     const s = st.current;
     _origin.copy(s.pos).setY(s.pos.y + COM_H);
-    // heading: camera look direction, biased towards current travel when fast
     const hv = Math.hypot(s.vel.x, s.vel.z);
-    let heading = s.camYaw;
-    if (hv > 8) {
-      const velYaw = Math.atan2(-s.vel.x, -s.vel.z);
-      let diff = velYaw - heading;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      heading += diff * 0.35;
-    }
     // touch: lean the search towards where the stick points
     const turn = touch ? touchTurn(s.inX) : 0;
-    heading -= turn * TOUCH.anchorLean;
+    const heading = pathYaw - turn * TOUCH.anchorLean;
     const hx = -Math.sin(heading);
     const hz = -Math.cos(heading);
     // alternate sides for a rhythm (left hand, right hand, …); while turning, the
@@ -681,7 +679,12 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     _right.set(-hz, 0, hx);
     const turning = Math.abs(turn) > 0.12;
     const prefer = turning ? Math.sign(turn) : s.lastHand === 1 ? -1 : 1;
-    const sideWeight = turning ? 10 : 3;
+    const sideWeight = turning ? 22 : 26;
+    // Don't choose an anchor that pulls farther into a nearby street wall.
+    const rightClear = raycastBuildings(_origin, _right, 12, city.buildings)?.dist ?? 12;
+    const leftClear = raycastBuildings(_origin, _tmp.copy(_right).negate(), 12, city.buildings)?.dist ?? 12;
+    const targetReach = s.onGround ? 21 : 24;
+    const maxReach = s.pos.y > SKY_ANCHOR_MAX_Y ? 95 : 75;
     let bestScore = -Infinity;
     for (let e = 0; e < 5; e++) {
       const elev = 0.5 + e * 0.2; // 29°..74°
@@ -691,30 +694,36 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         const yo = yi * 0.2;
         const yv = heading + yo;
         _d.set(-Math.sin(yv) * ce, se, -Math.cos(yv) * ce);
-        const hit = raycastBuildings(_origin, _d, 130, city.buildings);
+        const hit = raycastBuildings(_origin, _d, maxReach, city.buildings);
         if (!hit) continue;
         const ay = Math.min(hit.point.y, hit.building.h - 0.2);
         const rise = ay - _origin.y;
-        if (rise < 7) continue;
+        if (rise < (s.onGround ? 20 : 7)) continue;
         const dx = hit.point.x - _origin.x;
         const dz = hit.point.z - _origin.z;
         const horiz = Math.hypot(dx, dz) + 1e-3;
+        if (s.onGround && horiz > 30) continue;
         const ahead = (dx * hx + dz * hz) / horiz;
-        if (ahead < 0.25) continue;
+        if (ahead < 0.66 || ahead * horiz < 11) continue;
         const side = (dx * _right.x + dz * _right.z) / horiz;
+        if (Math.abs(side) < 0.12) continue;
+        const sideClear = side > 0 ? rightClear : leftClear;
+        if (sideClear < 4) continue;
         const ropeLen = Math.hypot(horiz, rise);
         const nn = hitNormal(hit.building, hit.point);
         // a wall facing us head-on and close is what we would swing into
         const headOn = Math.max(0, -(nn.x * hx + nn.z * hz)) * Math.max(0, 1 - horiz / 40);
+        if (headOn > 0.55) continue;
         // a low anchor on a long rope has to be reeled in a lot (that reel-in is speed we
         // did not earn, and until it is done the arc dips to the street)
         const reelNeeded = Math.max(0, ropeLen - (ay - 6 - COM_H) - 3);
         const score =
           ahead * 22 +
-          Math.min(rise, 42) * 0.55 -
-          Math.abs(horiz - 24) * 0.45 -
+          Math.min(rise, s.onGround ? 24 : 42) * 0.45 -
+          Math.abs(horiz - targetReach) * (s.onGround ? 1.5 : 0.75) -
           Math.max(0, ropeLen - 70) * 0.8 -
-          Math.abs(Math.abs(yo) - 0.3) * 5 -
+          Math.abs(Math.abs(side) - 0.4) * 12 -
+          (12 - sideClear) * 2.5 -
           headOn * 14 -
           reelNeeded * 1.4 +
           (hv > 8 || turning ? side * prefer * sideWeight : side * prefer * 2);
@@ -732,7 +741,12 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     // no building in reach (open sky / high above roofs): forgiving sky anchor
     if (s.pos.y > SKY_ANCHOR_MAX_Y) return false;
     normal.set(0, 0, 0);
-    out.set(_origin.x + hx * 24, _origin.y + 26, _origin.z + hz * 24);
+    const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
+    const skyReach = s.onGround ? 16 : 24;
+    out.copy(_origin).addScaledVector(_right, skySide * (s.onGround ? 5 : 8));
+    out.x += hx * skyReach;
+    out.y += s.onGround ? 24 : 32;
+    out.z += hz * skyReach;
     // never let a sky anchor pull the hero out of the play area
     const lim = city.bounds.max - 25;
     out.x = THREE.MathUtils.clamp(out.x, -lim, lim);
@@ -742,23 +756,32 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
-  const attachWeb = () => {
+  const attachWeb = (looking: boolean) => {
     const s = st.current;
+    const hv = Math.hypot(s.vel.x, s.vel.z);
+    // Follow the existing lane when chaining, unless the player is steering or looking.
+    const lane = !looking && Math.abs(s.inX) < 0.12 ? s.chainYaw : null;
+    let heading = s.camYaw;
+    if (lane !== null) heading = lane;
+    else if (hv > 6) {
+      const diff = Math.atan2(-s.vel.x, -s.vel.z) - heading;
+      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.65 : 0.85);
+    }
     const anchor = new THREE.Vector3();
-    if (!findAnchor(anchor, _anchorN)) return;
+    if (!findAnchor(anchor, _anchorN, heading)) return;
+    s.chainYaw = null;
     _com.copy(s.pos).setY(s.pos.y + COM_H);
     const dist = _com.distanceTo(anchor);
-    // lowest point of the arc stays ≥ 3 m above the street
-    const maxLen = Math.max(8, Math.min(dist, anchor.y - 6 - COM_H));
+    // Leave room for the soft rope and swing clear of the street.
+    const maxLen = Math.max(7, Math.min(dist, anchor.y - 8 - COM_H));
     // pick the hand on the anchor's side
     _right.set(-Math.cos(s.facing), 0, Math.sin(s.facing));
     _d.copy(anchor).sub(_com);
     const hand: 0 | 1 = _d.dot(_right) > 0 ? 1 : 0;
-    // travel direction of this swing (for the apex release): velocity, else the camera
-    const hv0 = Math.hypot(s.vel.x, s.vel.z);
-    const dx = hv0 > 3 ? s.vel.x / hv0 : -Math.sin(s.camYaw);
-    const dz = hv0 > 3 ? s.vel.z / hv0 : -Math.cos(s.camYaw);
-    s.web = { anchor, len: dist, maxLen, t: 0, arrive: dist / WEB_SPEED, hand, dx, dz, still: 0 };
+    // Travel direction of this swing, used for steering assist and the apex release.
+    const dx = -Math.sin(heading);
+    const dz = -Math.cos(heading);
+    s.web = { anchor, len: dist, maxLen, t: 0, arrive: dist / SWING_WEB_SPEED, hand, dx, dz, still: 0 };
     s.lastHand = hand;
     s.holding = true;
     s.flipT = -1;
@@ -770,10 +793,6 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       s.vel.y = Math.max(s.vel.y, GROUND_LAUNCH_UP);
       s.vel.addScaledVector(_fwd, GROUND_LAUNCH_FWD);
       s.onGround = false;
-    } else if (s.vel.length() < 14) {
-      // slow in the air: a small tug towards the anchor
-      _d.normalize();
-      s.vel.addScaledVector(_d, 6);
     }
     s.swings++;
     const g = gfx.current;
@@ -787,8 +806,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.web = null;
     s.holding = false;
     const sp = s.vel.length();
-    // letting go on the way up: the camera target hangs back for a moment (presentation only)
-    if (s.vel.y > 0) s.camHang = CAM.hangT;
+    if (boost && scale === 1 && s.vel.y > 0) s.camHang = CAM.hangT;
     if (boost && sp > 10) {
       // release boost depends on timing: full when letting go on the way up (flight
       // angle 20°..55°), nothing when still falling — like a real swing release
@@ -811,6 +829,12 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     // strand puff at the hand
     const g = gfx.current;
     if (g) particles.current?.emit(g.anim.palmWorld[w.hand], _tmp2.set(0, 0.5, 0), { life: 0.3, size: 0.5, color: "#ffffff", grow: 1.5 });
+  };
+
+  const chainWeb = (boost: boolean) => {
+    const s = st.current;
+    if (s.web) s.chainYaw = Math.atan2(-s.web.dx, -s.web.dz);
+    releaseWeb(boost, 0.6);
   };
 
   /* ---------- jumps ---------- */
@@ -1015,6 +1039,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.vel.set(0, 0, 0);
     s.web = null;
     s.holding = false;
+    s.chainYaw = null;
     s.wall = null;
     s.zip = null;
     s.wings = false;
@@ -1029,6 +1054,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.styleChain = 0;
     s.visOff.set(0, 0, 0);
     s.camYaw = spawn.yaw;
+    s.camSwing = 0;
     s.facing = Math.PI;
     s.camInit = false;
     if (lockedRef.current) s.yawOffset = s.camYaw - yaw.current;
@@ -1504,8 +1530,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           _d.copy(_com).sub(w.anchor);
           const dl = _d.length();
           _n.copy(_d).divideScalar(dl || 1); // radial (anchor → hero)
-          const taut = w.t >= w.arrive;
-          if (taut) {
+          const arrived = w.t >= w.arrive;
+          const catchK = THREE.MathUtils.smoothstep(w.t - w.arrive, 0, CATCH_TIME);
+          if (arrived) {
             // speed comes from the pendulum (gravity). Pushing forward (W / stick) pumps
             // the swing like a real one: a tangential push, strongest at the bottom of
             // the arc, fading out towards the cruise speed
@@ -1513,8 +1540,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
             if (push > 0 && sp < SWING_CRUISE) {
               _tmp.copy(s.vel).addScaledVector(_n, -s.vel.dot(_n));
               const tl = _tmp.length();
-              const bottom = Math.max(0, (_n.y - 0.55) / 0.45);
-              if (tl > 0.5 && bottom > 0) s.vel.addScaledVector(_tmp.divideScalar(tl), PUMP * push * bottom * (1 - sp / SWING_CRUISE) * h);
+              const bottom = Math.max(0, (-_n.y - 0.55) / 0.45);
+              if (tl > 0.5 && bottom > 0) s.vel.addScaledVector(_tmp.divideScalar(tl), PUMP * push * bottom * catchK * (1 - sp / SWING_CRUISE) * h);
             }
             // sideways steering (A/D), projected on the tangent plane
             if (!carve && s.inX !== 0) {
@@ -1522,35 +1549,48 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
               _tmp2.addScaledVector(_n, -_tmp2.dot(_n));
               s.vel.addScaledVector(_tmp2, h);
             }
-            // soft cap: swinging above cruise speed costs energy
-            if (sp > SWING_CRUISE) s.vel.multiplyScalar(1 - Math.min(0.5, (sp - SWING_CRUISE) * 0.25 * h));
+            // Ease into the cruise limit, without clipping the peak of a dive-catch.
+            const swingDrag = Math.max(0, sp - SWING_DRAG_START) * 0.06 + Math.max(0, sp - SWING_CRUISE) * 0.19;
+            s.vel.multiplyScalar(1 - Math.min(0.5, swingDrag * catchK * h));
             // reel the rope in towards the safe length (lifts you off the street)
-            if (w.len > w.maxLen) w.len = Math.max(w.maxLen, w.len - (REEL + Math.min(12, (w.len - w.maxLen) * 1.5)) * h);
+            if (w.len > w.maxLen) w.len = Math.max(w.maxLen, w.len - (REEL + Math.min(8, (w.len - w.maxLen) * 1.5)) * h);
           } else {
             // strand still flying: the rope length follows (no pull yet)
             w.len = Math.max(dl, 1);
           }
           s.pos.addScaledVector(s.vel, h);
-          // inextensible rope
+          // Pull progressively back to the rope's length instead of snapping to it.
           _com.copy(s.pos).setY(s.pos.y + COM_H);
           _d.copy(_com).sub(w.anchor);
           const L = _d.length();
-          if (taut && L > w.len) {
+          if (arrived && L > w.len) {
             _d.divideScalar(L);
-            _com.copy(w.anchor).addScaledVector(_d, w.len);
-            s.pos.set(_com.x, _com.y - COM_H, _com.z);
+            const stretch = L - w.len;
+            s.pos.addScaledVector(_d, -stretch * (1 - Math.exp(-(8 + 42 * catchK) * h)));
+            // Bend outward velocity into the arc without adding or removing speed.
             const vr = s.vel.dot(_d);
-            if (vr > 0) s.vel.addScaledVector(_d, -vr);
+            if (vr > 0) {
+              const speed = s.vel.length();
+              s.vel.addScaledVector(_d, -vr);
+              if (s.vel.lengthSq() < 0.01) {
+                s.vel.set(w.dx, 0, w.dz).addScaledVector(_d, -w.dx * _d.x - w.dz * _d.z);
+                if (s.vel.lengthSq() < 0.01) s.vel.set(-w.dz, 0, w.dx).addScaledVector(_d, w.dz * _d.x - w.dx * _d.z);
+              }
+              const tangent = s.vel.length();
+              const turn = 1 - Math.exp(-(7 + 35 * catchK) * h);
+              const radial = vr * (1 - turn);
+              s.vel.multiplyScalar(Math.sqrt(Math.max(0, speed * speed - radial * radial)) / tangent).addScaledVector(_d, radial);
+            }
             // swing assist: the rope pulls sideways towards the anchor's plane, which
             // would curve the path into the facade — damp that drift (steering still wins)
             const lat = -s.vel.x * w.dz + s.vel.z * w.dx;
-            const damp = lat * (1 - Math.exp(-2.5 * h));
+            const damp = lat * (1 - Math.exp(-6 * catchK * h));
             s.vel.x += damp * w.dz;
             s.vel.z -= damp * w.dx;
           }
           // swung above the anchor → auto release (keeps the flow going)
-          if (_com.y > w.anchor.y - 1.5 && w.t > 0.4) releaseWeb();
-          else if (taut && w.t > w.arrive + 0.3) {
+          if (_com.y > w.anchor.y - 1.5 && w.t > 0.4) chainWeb(true);
+          else if (arrived && w.t > w.arrive + 0.3) {
             // hanging still (touched down, or wedged against a facade): the swing is over,
             // a fresh press starts the next one
             w.still = sp < 1.5 ? w.still + h : 0;
@@ -1559,11 +1599,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
               s.webLock = true;
             } else {
               // front of the arc, past the anchor: holding on would only swing you back.
-              // Let go on the way up once the rope leans 42° forward (a smaller boost than
+              // Let go on the way up once the rope leans far enough forward (a smaller boost than
               // a timed release), or when the forward speed is gone
               const fwdV = s.vel.x * w.dx + s.vel.z * w.dz;
-              const past = (w.anchor.x - s.pos.x) * w.dx + (w.anchor.z - s.pos.z) * w.dz < 0;
-              if (past && ((s.vel.y > 0 && _n.y < 0.74) || fwdV < 0.5)) releaseWeb(fwdV > 4, 0.6);
+              const past = (s.pos.x - w.anchor.x) * w.dx + (s.pos.z - w.anchor.z) * w.dz;
+              if (past > 0 && ((s.vel.y > 0 && past > L * CHAIN_ANGLE) || fwdV < 0.5)) chainWeb(fwdV > 4);
             }
           }
         } else {
@@ -1679,6 +1719,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     // (a stick turn takes over from a recent camera drag)
     const touchIdle = touch && (stickTurn !== 0 || now - lastLook.current > 1400);
     const manual = lockedRef.current && !touchIdle;
+    const looking = manual && now - lastLook.current < 700;
     if (lockedRef.current) {
       if (!s.wasLocked) s.yawOffset = s.camYaw - yaw.current;
       s.camYaw = yaw.current + s.yawOffset;
@@ -1717,7 +1758,10 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.prevRmb = rightDown.current;
     if (started) {
       const pressed = wantWeb && !s.prevWant;
-      if (!wantWeb) s.webLock = false;
+      if (!wantWeb) {
+        s.webLock = false;
+        s.chainYaw = null;
+      }
       if (s.sling.active && wantWeb) {
         s.sling.active = false;
         s.webLock = true;
@@ -1740,11 +1784,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           else {
             s.tapVx = s.vel.x;
             s.tapVz = s.vel.z;
-            attachWeb();
+            attachWeb(looking);
             if (s.web) s.tapT = 0;
             else jump(0); // nothing to web (high roof, open sky): just jump
           }
-        } else if (wantWeb && !s.holding && !s.webLock && !s.zip) attachWeb();
+        } else if (wantWeb && !s.holding && !s.webLock && !s.zip) attachWeb(looking);
         if (!wantWeb && s.holding) {
           if (s.tapT >= 0) {
             // a tap (still within TAP_WINDOW, so still low): drop the web without a boost and jump instead
@@ -1765,7 +1809,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           const behind = (ax * s.vel.x + az * s.vel.z) / (hv * (Math.hypot(ax, az) || 1));
           if (behind < TOUCH.reanchorBehind) {
             releaseWeb(false);
-            attachWeb();
+            attachWeb(looking);
             s.reanchorT = TOUCH.reanchorCooldown;
           }
         }
@@ -1921,8 +1965,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       } else if (strand) {
         web.mesh.visible = true;
         const arrive = w ? w.arrive : z!.travel;
-        const extend = Math.min(1, (strand.t + 0.012) / Math.max(0.03, arrive) + (started ? 0 : 1));
-        const slack = Math.max(0, 1 - (strand.t - arrive) / 0.2) * (w ? 1 : 0.4);
+        const extend = Math.min(1, (strand.t + 0.012) / (w ? arrive : Math.max(0.03, arrive)) + (started ? 0 : 1));
+        const slack = w ? Math.max(0, 1 - strand.t / arrive) * 0.45 : Math.max(0, 1 - (strand.t - arrive) / 0.2) * 0.4;
         web.update(anim.palmWorld[strand.hand], strand.anchor, camera.position, extend, Math.min(1, slack), s.time);
         if (strand.t >= arrive && strand.t - dt < arrive) {
           // impact puff where the strand sticks
@@ -1958,7 +2002,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.camLag = Math.min(lag, maxLag + (lag - maxLag) * 0.25);
     // bottom of the arc (taut rope near vertical): frame from lower and further back, more so when fast
     const taut = !!w && w.t >= w.arrive;
-    const low = taut ? THREE.MathUtils.clamp(((w.anchor.y - _com.y) / w.len - 0.55) / 0.45, 0, 1) * Math.min(1, speed / SWING_CRUISE) : 0;
+    const swingLow = taut ? THREE.MathUtils.clamp(((w.anchor.y - _com.y) / w.len - 0.55) / 0.45, 0, 1) * Math.min(1, speed / SWING_CRUISE) : 0;
+    s.camSwing += (swingLow - s.camSwing) * (1 - Math.exp(-5 * dt));
+    const low = s.camSwing;
     const autoPitch = s.sling.active ? -0.03 : wl
       ? wl.run && s.vel.y > 2
         ? 0.5
@@ -2046,7 +2092,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       _d.copy(w.anchor).sub(_com);
       const L = _d.length() || 1;
       const pull = (speed * speed) / Math.max(4, w.len) + GRAV * Math.max(0, _d.y / L);
-      rollT = THREE.MathUtils.clamp(((-_d.dot(_right) / L) * pull) / CAM.rollAccel, -1, 1) * CAM.rollMax;
+      const catchK = THREE.MathUtils.smoothstep(w.t - w.arrive, 0, CATCH_TIME);
+      rollT = THREE.MathUtils.clamp(((-_d.dot(_right) / L) * pull) / CAM.rollAccel, -1, 1) * CAM.rollMax * catchK;
     }
     s.camRoll += (rollT - s.camRoll) * (1 - Math.exp(-(taut ? 4 : 2.5) * dt));
     cam.rotateZ(s.camRoll);
