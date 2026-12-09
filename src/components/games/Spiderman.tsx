@@ -559,6 +559,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     web: null as { anchor: THREE.Vector3; len: number; maxLen: number; t: number; arrive: number; hand: 0 | 1; dx: number; dz: number; still: number } | null,
     holding: false,
     chainYaw: null as number | null,
+    chainWait: 0,
     wall: null as WallState | null,
     zip: null as ZipState | null,
     sling: {
@@ -671,7 +672,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   // Preview an unsteered chain through the front of the arc, using the same
   // catch and reel as the live rope. Test only potential winning anchors.
-  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number) => {
+  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number, clearance: number) => {
     const s = st.current;
     const h = 1 / 60;
     _arcPos.copy(s.pos);
@@ -716,7 +717,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         _arcVel.x += lateral * hz;
         _arcVel.z -= lateral * hx;
       }
-      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) return true;
+      if (aabbCollide(_arcPos.x, _arcPos.z, clearance, solids.list, _arcPos.y + 0.05)) return true;
       const past = (_arcPos.x - x) * hx + (_arcPos.z - z) * hz;
       if (t > 0.4 && _arcPos.y + COM_H > y - 1.5) break;
       if (t > arrive + 0.3 && past > 0 &&
@@ -726,7 +727,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   };
 
   /** Pick an anchor on a building face above and ahead (PS4-style). */
-  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, pathYaw: number): boolean => {
+  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, pathYaw: number, clearance: number): boolean => {
     const s = st.current;
     _origin.copy(s.pos).setY(s.pos.y + COM_H);
     const hv = Math.hypot(s.vel.x, s.vel.z);
@@ -789,7 +790,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           headOn * 14 -
           reelNeeded * 1.4 +
           (hv > 8 || turning ? side * prefer * sideWeight : side * prefer * 2);
-        if (score > bestScore && (s.chainYaw === null || !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz))) {
+        if (score > bestScore && (s.chainYaw === null || !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance))) {
           bestScore = score;
           _best.set(hit.point.x, ay, hit.point.z);
           normal.set(nn.x, nn.y, nn.z);
@@ -815,7 +816,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       out.x = THREE.MathUtils.clamp(out.x + hx * skyReach, -lim, lim);
       out.y += skyRise + (i >= 2 ? 16 : 0);
       out.z = THREE.MathUtils.clamp(out.z + hz * skyReach, -lim, lim);
-      if (s.chainYaw === null || !swingPathBlocked(out.x, out.y, out.z, hx, hz)) return true;
+      if (s.chainYaw === null || !swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance)) return true;
     }
     return false;
   };
@@ -834,7 +835,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.65 : 0.85);
     }
     const anchor = new THREE.Vector3();
-    if (!findAnchor(anchor, _anchorN, heading)) return;
+    if (!findAnchor(anchor, _anchorN, heading, WALL_R + 0.3) &&
+      (s.chainYaw === null || s.chainWait < 0.3 || !findAnchor(anchor, _anchorN, heading, SWING_COLLISION_RADIUS))) return;
     s.chainYaw = null;
     _com.copy(s.pos).setY(s.pos.y + COM_H);
     const dist = _com.distanceTo(anchor);
@@ -900,6 +902,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   const chainWeb = (boost: boolean) => {
     const s = st.current;
     if (s.web) s.chainYaw = Math.atan2(-s.web.dx, -s.web.dz);
+    s.chainWait = 0;
     releaseWeb(boost, 0.6);
   };
 
@@ -1903,6 +1906,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       s.acc += dt;
       while (s.acc >= SUB) {
         if (wantWeb && s.chainYaw !== null && !s.holding && !s.webLock && !s.wall && !s.zip && s.chargeT < 0) {
+          s.chainWait += SUB;
           attachWeb(looking);
         }
         s.prevPos.copy(s.pos);
