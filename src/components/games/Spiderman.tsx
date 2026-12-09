@@ -700,7 +700,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
   }, [city, get]);
 
-  const unwebbedPathBlocked = (seconds: number, heading: number, push: number) => {
+  const unwebbedPathBlocked = (seconds: number, heading: number, push: number, allowParapet = false) => {
     const ax = -Math.sin(heading) * AIR_CONTROL * push;
     const az = -Math.cos(heading) * AIR_CONTROL * push;
     for (let i = 0; i < seconds / SUB; i++) {
@@ -709,14 +709,23 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       _arcVel.x += ax * SUB;
       _arcVel.z += az * SUB;
       _arcPos.addScaledVector(_arcVel, SUB);
-      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.near(_arcPos.x, _arcPos.z), _arcPos.y + 0.05)) return true;
+      const col = aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.near(_arcPos.x, _arcPos.z), _arcPos.y + 0.05);
+      if (!col) continue;
+      if (!allowParapet || !solids.props.has(col.building) || !solids.webFaces.includes(col.building)) return true;
+      if (_arcVel.y <= 0.5 && col.building.h - _arcPos.y < 1.7) _arcPos.y = col.building.h;
+      else {
+        _arcPos.x += col.x;
+        _arcPos.z += col.z;
+        if (col.x !== 0) _arcVel.x *= -0.05;
+        if (col.z !== 0) _arcVel.z *= -0.05;
+      }
     }
     return false;
   };
 
   // Preview an unsteered chain through the front of the arc, using the same
   // catch and reel as the live rope. Test only potential winning anchors.
-  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number, clearance: number, guardRelease = false) => {
+  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number, clearance: number, guardRelease = false, allowParapet = false) => {
     const s = st.current;
     const h = 1 / 60;
     _arcPos.copy(s.pos);
@@ -779,7 +788,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           }
           _arcVel.y += 4 * boost;
         }
-        return unwebbedPathBlocked(CHAIN_RELEASE_CLEARANCE_TIME, Math.atan2(-hx, -hz), s.inY);
+        return unwebbedPathBlocked(CHAIN_RELEASE_CLEARANCE_TIME, Math.atan2(-hx, -hz), s.inY, allowParapet);
       }
     }
     return false;
@@ -894,6 +903,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const dz = -Math.cos(heading);
     const lim = city.bounds.max - 25;
     const side = s.lastHand === 1 ? -1 : 1;
+    let retry = false;
+    let fallbackX = 0;
+    let fallbackZ = 0;
     for (const reach of CHAIN_RECOVERY_REACHES) {
       for (const offset of CHAIN_RECOVERY_OFFSETS) {
         out.set(
@@ -902,9 +914,15 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           THREE.MathUtils.clamp(s.pos.z + dz * reach + dx * offset * side, -lim, lim)
         );
         if (!swingPathBlocked(out.x, out.y, out.z, dx, dz, SWING_COLLISION_RADIUS, true)) return true;
+        if (!retry && !swingPathBlocked(out.x, out.y, out.z, dx, dz, SWING_COLLISION_RADIUS, true, true)) {
+          retry = true;
+          fallbackX = out.x;
+          fallbackZ = out.z;
+        }
       }
     }
-    return false;
+    if (retry) out.set(fallbackX, out.y, fallbackZ);
+    return retry;
   };
 
   const attachWeb = (looking: boolean) => {
