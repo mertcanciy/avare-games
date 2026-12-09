@@ -485,8 +485,11 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       c.rotY = Math.PI + (c.laneT < 1 ? (c.lane - c.targetLane) * 0.06 * Math.sin(c.laneT * Math.PI) : 0);
       const rear = dz + c.halfL;
       const lampGap = -rear - 2.4;
-      if (dz < 0 && Math.abs(dx) < c.halfW + 0.8 + Math.max(0, lampGap) * 0.35) {
-        headlightRange = Math.min(headlightRange, Math.max(1, lampGap));
+      if (dz < 0 && lampGap < HEADLIGHT_CLEAR_DISTANCE) {
+        const beamEdge = c.halfW + 0.8 + Math.max(0, lampGap) * 0.35;
+        const clearance = THREE.MathUtils.smoothstep(Math.abs(dx), beamEdge - 0.8, beamEdge);
+        const range = THREE.MathUtils.lerp(Math.max(1, lampGap), HEADLIGHT_CLEAR_DISTANCE, clearance);
+        headlightRange = Math.min(headlightRange, range);
       }
       if (Math.abs(c.x - cam.position.x) < c.halfW + 0.45 && rear > -1.8 && dz - c.halfL < 1) {
         cockpitBlocked = true;
