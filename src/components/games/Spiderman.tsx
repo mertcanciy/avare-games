@@ -661,6 +661,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     inX: 0,
     anchorTurn: 0,
     anchorTurnTime: 0,
+    anchorTurnTravelX: 0,
+    anchorTurnTravelZ: 0,
     anchorTravelX: 0,
     anchorTravelZ: 0,
     inY: 0,
@@ -923,10 +925,6 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const s = st.current;
     const { x, z } = s.vel;
     if (x * x + z * z < ANCHOR_TRAVEL_MIN_SPEED ** 2) return;
-    // A reversal swaps left and right; keep a remembered turn on the same world side.
-    if (s.anchorTurnTime > 0 && x * s.anchorTravelX + z * s.anchorTravelZ < 0) {
-      s.anchorTurn = -s.anchorTurn;
-    }
     s.anchorTravelX = x;
     s.anchorTravelZ = z;
   };
@@ -947,7 +945,17 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (side) {
       s.anchorTurn = Math.sign(side);
       s.anchorTurnTime = ANCHOR_TURN_MEMORY;
+      s.anchorTurnTravelX = s.anchorTravelX;
+      s.anchorTurnTravelZ = s.anchorTravelZ;
     } else s.anchorTurnTime = Math.max(0, s.anchorTurnTime - h);
+  };
+
+  const rememberedAnchorTurn = () => {
+    const s = st.current;
+    if (s.anchorTurnTime <= 0) return 0;
+    // A reversal swaps left and right relative to the original turn.
+    const reversed = s.anchorTravelX * s.anchorTurnTravelX + s.anchorTravelZ * s.anchorTurnTravelZ < 0;
+    return reversed ? -s.anchorTurn : s.anchorTurn;
   };
 
   const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
@@ -956,7 +964,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const hv = Math.hypot(s.vel.x, s.vel.z);
     const intent = steeringTurn(lateralInput(k), touch);
     const turn = s.onGround ? intent : turnRelativeToTravel(intent) ||
-      (!recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
+      (recentLook ? 0 : rememberedAnchorTurn());
     let heading = s.camYaw;
     if (turn && !s.onGround) {
       heading = Math.atan2(-s.anchorTravelX, -s.anchorTravelZ);
