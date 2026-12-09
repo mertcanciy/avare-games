@@ -32,6 +32,8 @@ const CRASH_RESET = 3.2;
 const RETURN_MARGIN = 260;
 const RETURN_BUFFER = 25;
 const RETURN_TURN_RATE = 0.65;
+const RETURN_CLIMB_PITCH = 0.72;
+const RETURN_ROOF_MARGIN = 12;
 const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
 const SHOWCASE_HEADING = 0.48;
 const SHOWCASE_VIEWS: Record<PreviewCamera, { angle: number; elevation: number; distance: number }> = {
@@ -273,6 +275,13 @@ function F16Scene({
   const photo = useMemo(() => readPhoto(), []);
   const city = useMemo(() => createFlightCity(), []);
   const returnBoundary = city.half + RETURN_MARGIN;
+  const returnAltitude = useMemo(() => {
+    let roof = 0;
+    for (const chunk of city.chunks) {
+      for (const building of chunk.buildings) roof = Math.max(roof, building.h);
+    }
+    return roof + RETURN_ROOF_MARGIN;
+  }, [city]);
   const route = useMemo(() => makeRingRoute(), []);
   const ringsRef = useRef<RingData[]>(route.rings);
 
@@ -343,6 +352,7 @@ function F16Scene({
     acc: 0,
     hudT: 0,
     edgeReturn: 0,
+    returnClimbHeading: null as number | null,
     hudCanvasT: 0,
     camInit: false,
     shake: 0,
@@ -404,6 +414,7 @@ function F16Scene({
     s.camInit = false;
     s.barrelT = 0;
     s.edgeReturn = 0;
+    s.returnClimbHeading = null;
     s.aim.set(0, 0, 1).applyQuaternion(startQ);
     clearTrails();
   };
@@ -797,11 +808,14 @@ function F16Scene({
       const turnSpeed = Math.max(stt.speed, (stt.speed + targetSpeed) / 2);
       const turnRadius = turnSpeed / RETURN_TURN_RATE;
       const rollIn = turnSpeed * 0.6;
+      const climbHeight = Math.max(0, returnAltitude - stt.pos.y);
+      const climbRun = climbHeight / Math.tan(RETURN_CLIMB_PITCH) +
+        THREE.MathUtils.smoothstep(climbHeight, 0, 40) * turnSpeed * 0.8;
       const { x, z } = stt.pos;
       const clearX = returnBoundary - Math.abs(x);
       const clearZ = returnBoundary - Math.abs(z);
       let headingError = 0;
-      if (stt.edgeReturn || Math.min(clearX, clearZ) < 2 * turnRadius + rollIn + RETURN_BUFFER) {
+      if (stt.edgeReturn || Math.min(clearX, clearZ) < 2 * turnRadius + rollIn + climbRun + RETURN_BUFFER) {
         _fwd.set(0, 0, 1).applyQuaternion(stt.q);
         const heading = Math.atan2(_fwd.x, _fwd.z);
         const target = Math.atan2(-x, -z);
@@ -810,12 +824,22 @@ function F16Scene({
           const turn = Math.sign(headingError);
           const outX = Math.sin(heading) * Math.sign(x);
           const outZ = Math.cos(heading) * Math.sign(z);
-          // Room for roll-in plus the outward excursion of the arc to tangency,
-          // using both faces of the square so a fast corner approach starts sooner.
-          if ((outX > 0 && clearX < RETURN_BUFFER + rollIn * outX + turnRadius * (1 + turn * Math.cos(heading) * Math.sign(x))) ||
-              (outZ > 0 && clearZ < RETURN_BUFFER + rollIn * outZ + turnRadius * (1 - turn * Math.sin(heading) * Math.sign(z)))) {
+          // Budget a straight climb above the rooftops before the turn cuts across streets.
+          const straightRun = rollIn + climbRun;
+          if ((outX > 0 && clearX < RETURN_BUFFER + straightRun * outX + turnRadius * (1 + turn * Math.cos(heading) * Math.sign(x))) ||
+              (outZ > 0 && clearZ < RETURN_BUFFER + straightRun * outZ + turnRadius * (1 - turn * Math.sin(heading) * Math.sign(z)))) {
             stt.edgeReturn = turn;
+            stt.returnClimbHeading = climbHeight > 0 ? heading : null;
             stt.barrelT = 0;
+          }
+        }
+        if (stt.returnClimbHeading !== null) {
+          if (climbHeight === 0) {
+            stt.returnClimbHeading = null;
+            stt.edgeReturn = Math.sign(headingError) || stt.edgeReturn;
+          } else {
+            const climbError = stt.returnClimbHeading - heading;
+            headingError = Math.atan2(Math.sin(climbError), Math.cos(climbError));
           }
         }
       }
@@ -834,20 +858,22 @@ function F16Scene({
         _right.set(-1, 0, 0).applyQuaternion(stt.q);
         const bank = Math.atan2(-_right.y, _up.y);
         const pitch = Math.asin(THREE.MathUtils.clamp(_fwd.y, -1, 1));
+        const climbing = stt.returnClimbHeading !== null;
         const turnError = Math.abs(headingError) > 2.6 ? stt.edgeReturn * Math.abs(headingError) : headingError;
         const maxBank = 0.73 * Math.min(1, stt.speed / 65);
-        const bankTarget = THREE.MathUtils.clamp(-turnError * 1.2, -maxBank, maxBank);
+        const bankTarget = climbing ? 0 : THREE.MathUtils.clamp(-turnError * 1.2, -maxBank, maxBank);
         const bankError = THREE.MathUtils.euclideanModulo(bankTarget - bank + Math.PI, 2 * Math.PI) - Math.PI;
         sx = bankError * 2.1;
         stt.yawAuto = THREE.MathUtils.clamp(-turnError * 1.4, -0.75, 0.75);
         const turnPitch = (0.55 * stt.yawAuto + 0.85 * Math.sin(bank) * Math.max(0, _up.y)) *
           Math.tan(THREE.MathUtils.clamp(bank, -maxBank, maxBank));
         const stallPitch = Math.max(0, 1 - stt.speed / 38) * 1.3;
-        sy = -pitch * 2.1 + (turnPitch + stallPitch) / (1.25 * authority);
+        const pitchTarget = climbing ? Math.min(RETURN_CLIMB_PITCH, 0.18 + climbHeight * 0.012) : 0;
+        sy = (pitchTarget - pitch) * 2.1 + (turnPitch + stallPitch) / (1.25 * authority);
         stt.lastBank = bank;
         stt.lastPitch = pitch;
         stt.aim.lerp(_fwd, 1 - Math.exp(-5 * h)).normalize();
-        if (Math.abs(headingError) < 0.1 && Math.abs(bank) < 0.12 && stt.aim.dot(_fwd) > 0.997) {
+        if (!climbing && Math.abs(headingError) < 0.1 && Math.abs(bank) < 0.12 && stt.aim.dot(_fwd) > 0.997) {
           stt.edgeReturn = 0;
           stt.lastRollErr = 0;
           stt.lastPitchErr = 0;
