@@ -104,6 +104,7 @@ const CAM = {
   /** fov smoothing rate (1/s); the projection matrix is only rebuilt for a change above fovStep (deg) */
   fovRate: 3,
   fovStep: 0.05,
+  freeFollowYawSpeed: THREE.MathUtils.degToRad(48),
   /** max roll into the rope's lateral pull (rad ≈ 4°) and the pull (m/s²) that reaches it */
   rollMax: 0.075,
   rollAccel: 18,
@@ -1779,7 +1780,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       if (target !== null) {
         let diff = target - s.camYaw;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        const dy = diff * (1 - Math.exp(-rate * dt));
+        let dy = diff * (1 - Math.exp(-rate * dt));
+        if (!s.onGround && !s.web && !s.wall && !s.zip && !s.wings && !stickTurn) {
+          const limit = CAM.freeFollowYawSpeed * dt;
+          dy = THREE.MathUtils.clamp(dy, -limit, limit);
+        }
         s.camYaw += dy;
         if (lockedRef.current) s.yawOffset += dy;
       } else if (!lockedRef.current && hvel > 3) {
