@@ -109,30 +109,71 @@ export function buildBarriers(lines: BarrierLine[]): BarrierMeshes {
   return out;
 }
 
-/** Red board with white chevrons pointing right (UV-flipped for left turns). */
+/** NFSU2-style glowing neon chevron board on dark carbon backing (UV-flipped for left turns). */
 export function chevronBoardTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 512;
   c.height = 144;
   const g = c.getContext("2d")!;
-  g.fillStyle = "#d4201a";
+  g.fillStyle = "#0b0d18";
   g.fillRect(0, 0, 512, 144);
-  g.fillStyle = "#ffffff";
+  // subtle neon top/bottom rails
+  g.fillStyle = "#00f0ff";
+  g.fillRect(0, 0, 512, 10);
+  g.fillRect(0, 134, 512, 10);
+  // glowing chevrons
+  g.shadowColor = "#ff2a85";
+  g.shadowBlur = 18;
+  g.fillStyle = "#ff4da6";
   for (let i = 0; i < 4; i++) {
     const x0 = 44 + i * 112;
     g.beginPath();
-    g.moveTo(x0, 16);
-    g.lineTo(x0 + 34, 16);
-    g.lineTo(x0 + 84, 72);
-    g.lineTo(x0 + 34, 128);
-    g.lineTo(x0, 128);
-    g.lineTo(x0 + 50, 72);
+    g.moveTo(x0, 22);
+    g.lineTo(x0 + 34, 22);
+    g.lineTo(x0 + 82, 72);
+    g.lineTo(x0 + 34, 122);
+    g.lineTo(x0, 122);
+    g.lineTo(x0 + 48, 72);
     g.closePath();
     g.fill();
   }
-  g.strokeStyle = "#ffffff";
-  g.lineWidth = 8;
-  g.strokeRect(4, 4, 504, 136);
+  g.shadowBlur = 0;
+  g.fillStyle = "#fff5fb";
+  for (let i = 0; i < 4; i++) {
+    const x0 = 52 + i * 112;
+    g.beginPath();
+    g.moveTo(x0, 32);
+    g.lineTo(x0 + 20, 32);
+    g.lineTo(x0 + 62, 72);
+    g.lineTo(x0 + 20, 112);
+    g.lineTo(x0, 112);
+    g.lineTo(x0 + 42, 72);
+    g.closePath();
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Glowing neon drift clipping-zone decal painted on corner asphalt. */
+export function clipZoneTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext("2d")!;
+  g.clearRect(0, 0, 256, 64);
+  const grad = g.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0, "rgba(0,240,255,0)");
+  grad.addColorStop(0.25, "rgba(0,240,255,0.55)");
+  grad.addColorStop(0.5, "rgba(255,42,133,0.75)");
+  grad.addColorStop(0.75, "rgba(0,240,255,0.55)");
+  grad.addColorStop(1, "rgba(0,240,255,0)");
+  g.fillStyle = grad;
+  for (let x = 8; x < 248; x += 30) {
+    g.fillRect(x, 8, 20, 48);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;

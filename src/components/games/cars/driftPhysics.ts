@@ -13,69 +13,71 @@
 import * as THREE from "three";
 
 export const WHEELBASE = 2.66;
-/** safety cap only; the real top speed (~185 km/h) comes from drag */
-export const MAX_VF = 70;
+/** safety cap only; real top speed (~225 km/h normal, ~265 km/h N2O) comes from drag */
+export const MAX_VF = 86;
 
 const deg = THREE.MathUtils.degToRad;
 const smooth = THREE.MathUtils.smoothstep;
 const clamp = THREE.MathUtils.clamp;
 
 export const TYRE = {
-  mass: 1350,
-  inertia: 2100,
+  mass: 1320,
+  inertia: 2050,
   a: 1.22, // CG -> front axle
   b: 1.44, // CG -> rear axle
   cgH: 0.4,
   // rear >= front so a normal corner understeers slightly instead of spinning
-  muFront: 1.0,
-  muRear: 1.2,
-  stiffB: 7.5,
+  muFront: 1.05,
+  muRear: 1.24,
+  stiffB: 7.8,
   shapeC: 1.25,
-  power: 300000, // W
-  maxDrive: 11500, // N
-  brake: 15000,
-  rollRes: 180,
-  // drag balances full power at ~51 m/s (~185 km/h)
-  aero: 2.1,
-  maxSteer: 0.62,
-  minSteer: 0.05,
+  power: 390000, // W (~520 hp tuned street car)
+  maxDrive: 13800, // N
+  nitroForce: 6800, // N extra thrust when N2O fires
+  nitroPower: 145000, // W extra high-speed power with N2O
+  brake: 16500,
+  rollRes: 170,
+  // drag balances normal full power at ~62 m/s (~223 km/h)
+  aero: 1.75,
+  maxSteer: 0.64,
+  minSteer: 0.055,
   /** full keyboard steer asks for this fraction of the front grip */
-  steerLimit: 1.0,
-  counterSteer: 0.4,
-  handbrakeLat: 0.3,
+  steerLimit: 1.05,
+  counterSteer: 0.44,
+  handbrakeLat: 0.26,
   /** traction control: share of the rear friction circle usable while gripping */
   tcLimit: 0.88,
   /** power-oversteer: speed window (m/s) where throttle can break the rear loose */
-  powerV0: 14.5, // ~52 km/h
-  powerV1: 17.5, // ~63 km/h
+  powerV0: 13.5, // ~49 km/h
+  powerV1: 16.5, // ~59 km/h
   /** how much full drive force eats into rear lateral grip once unlocked (0..1) */
-  powerOversteer: 0.6,
+  powerOversteer: 0.65,
   /** drift mode needs at least this speed (m/s) */
-  driftMinV: 11.2, // ~40 km/h
-  maxSlide: deg(45),
-  spinDamp: 30,
+  driftMinV: 10.5, // ~38 km/h
+  maxSlide: deg(54),
+  spinDamp: 32,
   /** drift-angle controller: target slide while steering into / neutral / against the drift (rad) */
-  driftInto: deg(27),
-  driftNeutral: deg(16),
-  driftCounter: deg(2),
+  driftInto: deg(36),
+  driftNeutral: deg(22),
+  driftCounter: deg(3),
   /** target scale when off the throttle (lift = straighten up) */
-  driftLift: 0.3,
-  driftGain: 32,
-  driftDamp: 11,
+  driftLift: 0.32,
+  driftGain: 36,
+  driftDamp: 12,
   /** lateral g the path can pull while drifting: steering into / neutral / against */
-  driftGripInto: 1.35,
-  driftGripNeutral: 0.9,
-  driftGripCounter: 0.35,
+  driftGripInto: 1.55,
+  driftGripNeutral: 1.05,
+  driftGripCounter: 0.42,
   /** drive force cap in drift mode (g) */
-  driftDrive: 0.45,
-  /** on the throttle a drift settles at this speed (m/s, ~62 km/h), shedding at most driftBleed m/s² */
-  driftCruise: 17.2,
-  driftBleed: 3.2,
+  driftDrive: 0.62,
+  /** on the throttle a drift settles around ~88 km/h (and ~126 km/h on N2O), carrying real street-drift pace */
+  driftCruise: 24.5,
+  driftBleed: 2.2,
   /** stability assist outside drift mode */
-  stabGain: 14,
-  stabDamp: 6,
+  stabGain: 15,
+  stabDamp: 6.5,
   /** a slide above this angle with power or handbrake starts drift mode */
-  driftEnter: deg(9),
+  driftEnter: deg(8.5),
   driftExit: deg(4),
 };
 
@@ -101,6 +103,12 @@ export interface DriftBody {
   driftAge?: number;
   /** seconds off the throttle while drifting */
   lift?: number;
+  /** last established drift direction (-1 or +1) for transition detection */
+  lastDriftSide?: number;
+  /** seconds since last established drift ended */
+  sinceDrift?: number;
+  /** set to 1 on the step a clean left↔right transition completes (caller resets to 0) */
+  transition?: number;
 }
 
 /** Advance the car by `h` seconds. Mutates `b`. */
@@ -110,7 +118,8 @@ export function stepDrift(
   brake: boolean,
   handbrake: boolean,
   steerIn: number,
-  h: number
+  h: number,
+  nitro = false
 ): void {
   let vF = b.vF;
   let vR = b.vR;
@@ -119,32 +128,34 @@ export function stepDrift(
   const dir = vF >= 0 ? 1 : -1;
 
   // ---- steering: rate-limited, speed-sensitive lock, full lock for counter-steer
-  const rate = steerIn !== 0 ? 4.5 : 7;
+  const rate = steerIn !== 0 ? 5.2 : 7.5;
   b.steer += clamp(steerIn - b.steer, -rate * h, rate * h);
   if (steerIn !== 0) {
     const sgn = Math.sign(steerIn);
-    if (b.lastDir !== undefined && sgn !== b.lastDir) b.flick = 0.7; // left-right flick
+    if (b.lastDir !== undefined && sgn !== b.lastDir) b.flick = 0.75; // left-right flick
     b.lastDir = sgn;
   }
   b.flick = Math.max(0, (b.flick ?? 0) - h);
 
   const beta = Math.atan2(vR, Math.abs(vF) + 1); // body slip (+ = sliding towards rgt)
   const slideAbs = Math.abs(beta);
-  const gripLock = Math.atan((WHEELBASE * T.muFront * 9.81 * T.steerLimit) / Math.max(1, speedAbs * speedAbs)) + 0.03;
+  const gripLock = Math.atan((WHEELBASE * T.muFront * 9.81 * T.steerLimit) / Math.max(1, speedAbs * speedAbs)) + 0.035;
   const speedLock = clamp(gripLock, T.minSteer, T.maxSteer);
   const counter = b.steer * b.yawRate * dir < 0 && slideAbs > 0.08;
   // counter-steer gets extra lock in proportion to the slide, so catching a
   // slide doesn't over-correct into a tank-slapper
-  const lock = counter ? clamp(speedLock + slideAbs * 1.2, speedLock, T.maxSteer) : speedLock;
+  const lock = counter ? clamp(speedLock + slideAbs * 1.25, speedLock, T.maxSteer) : speedLock;
   // arcade assist: the front wheels partly follow the slide (auto counter-steer)
   const assist = T.counterSteer * clamp(speedAbs / 8, 0, 1);
   const delta = clamp(b.steer * lock + beta * assist * dir, -T.maxSteer, T.maxSteer);
 
-  // ---- longitudinal: engine on the rear axle, brakes on both
+  // ---- longitudinal: engine on the rear axle, brakes on both, optional N2O boost
   let drive = 0;
   let fxFront = 0;
-  if (throttle) {
-    drive = Math.min(T.maxDrive, T.power / Math.max(4, Math.abs(vF)));
+  const power = T.power + (nitro ? T.nitroPower : 0);
+  const maxDrive = T.maxDrive + (nitro ? T.nitroForce : 0);
+  if (throttle || nitro) {
+    drive = Math.min(maxDrive, power / Math.max(4, Math.abs(vF)));
     if (vF < -0.5) drive = T.maxDrive; // throttle while rolling back = brake
   } else if (brake) {
     if (vF > 0.5) {
@@ -155,7 +166,7 @@ export function stepDrift(
   const resist = -Math.sign(vF) * (T.rollRes + T.aero * vF * vF);
 
   // weight transfer (braking loads the nose, throttle squats the rear)
-  const shift = clamp((b.aLong * T.mass * T.cgH) / WHEELBASE, -T.mass * 9.81 * 0.15, T.mass * 9.81 * 0.15);
+  const shift = clamp((b.aLong * T.mass * T.cgH) / WHEELBASE, -T.mass * 9.81 * 0.16, T.mass * 9.81 * 0.16);
   const fzF = (T.mass * 9.81 * T.b) / WHEELBASE - shift;
   const fzR = (T.mass * 9.81 * T.a) / WHEELBASE + shift;
 
@@ -171,33 +182,31 @@ export function stepDrift(
   // power-oversteer is only possible at speed with real steering input, or
   // right after a flick; in drift mode the throttle always feeds the slide
   const flickBoost = (b.flick ?? 0) > 0 ? 1 : 0;
-  const vUnlock = smooth(speedAbs, T.powerV0 - flickBoost * 2, T.powerV1 - flickBoost * 2);
-  const steerUnlock = smooth(Math.abs(b.steer), 0.55, 0.95);
-  const fresh = (b.recover ?? 10) > 0.9 ? 1 : 0;
-  const unlock = b.drift ? 1 : throttle && vF > 0 ? vUnlock * steerUnlock * fresh : 0;
+  const vUnlock = smooth(speedAbs, T.powerV0 - flickBoost * 2.5, T.powerV1 - flickBoost * 2.5);
+  const steerUnlock = smooth(Math.abs(b.steer), 0.5, 0.92);
+  const fresh = (b.recover ?? 10) > 0.38 ? 1 : 0;
+  const unlock = b.drift ? 1 : (throttle || nitro) && vF > 0 ? vUnlock * steerUnlock * fresh : 0;
 
   let fxRear = drive;
   let rearLatScale = 1;
   if (handbrake && Math.abs(vF) > 1) {
-    fxRear = -Math.sign(vF) * maxR * 0.7;
+    fxRear = -Math.sign(vF) * maxR * 0.65;
     rearLatScale = T.handbrakeLat;
   } else if (drive > 0 && vF > -0.5) {
     // traction control: keep drive + cornering inside the friction circle
     const cap = T.tcLimit * maxR;
     const avail = Math.sqrt(Math.max(0, cap * cap - fyR0 * fyR0));
-    // (at a crawl the kinematic blend steers, so launch with full lock is fine)
-    const floor = cap * THREE.MathUtils.lerp(1, 0.15, smooth(speedAbs, 3, 8));
+    const floor = cap * THREE.MathUtils.lerp(1, 0.18, smooth(speedAbs, 3, 8));
     const tcDrive = Math.min(drive, Math.max(avail, floor));
-    fxRear = THREE.MathUtils.lerp(tcDrive, Math.min(drive, maxR), unlock);
-    // while drifting the throttle holds the slide rather than feeding speed
-    if (b.drift) fxRear = Math.min(fxRear, T.driftDrive * T.mass * 9.81);
+    const maxCap = nitro ? maxR * 1.45 : maxR;
+    fxRear = THREE.MathUtils.lerp(tcDrive, Math.min(drive, maxCap), nitro ? 1 : unlock);
+    // while drifting the throttle holds the slide rather than running away uncontrolled
+    if (b.drift) fxRear = Math.min(fxRear, (T.driftDrive + (nitro ? 0.38 : 0)) * T.mass * 9.81);
   }
   fxRear += resist;
-  fxRear = clamp(fxRear, -maxR, maxR);
+  fxRear = clamp(fxRear, -maxR, nitro ? maxR * 1.48 : maxR);
   if (!handbrake && unlock > 0) {
-    // gripping: TC already made room for the cornering force, so no cut;
-    // once unlocked the arcade friction-circle term lets power break it loose
-    const u = fxRear / maxR;
+    const u = Math.min(1, fxRear / maxR);
     rearLatScale = THREE.MathUtils.lerp(1, 1 - T.powerOversteer * u * u, unlock);
   }
 
@@ -213,36 +222,40 @@ export function stepDrift(
 
   // ---- drift mode latch
   const fast = vF > T.driftMinV;
-  // right after a catch the throttle can't re-latch (no accidental flick to the other side)
-  const settled = (b.recover ?? 10) > 0.9;
-  // deliberate entries latch at once: a handbrake tap with steering at speed,
-  // or a steering flick (left-right) on the throttle above ~45 km/h; a power
-  // slide that has already built up (gas + full lock above ~55 km/h) too
-  const hbEntry = handbrake && fast && Math.abs(b.steer) > 0.3;
+  const settled = (b.recover ?? 10) > 0.38;
+  const hbEntry = handbrake && fast && Math.abs(b.steer) > 0.25;
   const flickEntry =
-    throttle && fast && (b.flick ?? 0) > 0 && speedAbs > T.powerV0 - 2 && Math.abs(b.steer) > 0.6 && settled;
-  const powerEntry = throttle && fast && slideAbs > T.driftEnter && unlock > 0.5 && settled;
+    (throttle || nitro) && fast && (b.flick ?? 0) > 0 && speedAbs > T.powerV0 - 2.5 && Math.abs(b.steer) > 0.55 && settled;
+  const powerEntry = (throttle || nitro) && fast && slideAbs > T.driftEnter && unlock > 0.45 && settled;
   if (!b.drift && (hbEntry || flickEntry || powerEntry)) {
     b.drift = 1;
     b.driftAge = 0;
   }
   b.driftAge = (b.driftAge ?? 0) + h;
-  // which way the car is rotating: from the slide once there is one, else
-  // from the yaw rate / steering (at the moment of a handbrake entry)
   const side =
     slideAbs > 0.06 ? (beta < 0 ? 1 : -1) : Math.abs(b.yawRate) > 0.15 ? Math.sign(b.yawRate * dir) : b.steer >= 0 ? 1 : -1;
+
+  // detect clean S-drift / chicane transition (left ↔ right within 1.4s)
+  if (b.drift && slideAbs > deg(11)) {
+    if (b.lastDriftSide && b.lastDriftSide !== side && (b.sinceDrift ?? 99) < 1.4) {
+      b.transition = 1;
+    }
+    b.lastDriftSide = side;
+    b.sinceDrift = 0;
+  } else {
+    b.sinceDrift = (b.sinceDrift ?? 99) + h;
+  }
+
   const into = b.steer * side; // + = steering into the drift
-  // counter-steering a moderate slide ends the drift instead of flicking the car the other way
-  const caught = into < -0.3 && slideAbs < deg(14);
-  // lifting off for a moment ends the drift: the car gathers itself up
-  b.lift = b.drift && !throttle && !handbrake ? (b.lift ?? 0) + h : 0;
-  if (b.drift && ((slideAbs < T.driftExit && b.driftAge > 0.6) || vF < T.driftMinV * 0.7 || brake || caught || b.lift > 0.3)) {
+  const caught = into < -0.3 && slideAbs < deg(13);
+  b.lift = b.drift && !throttle && !nitro && !handbrake ? (b.lift ?? 0) + h : 0;
+  if (b.drift && ((slideAbs < T.driftExit && b.driftAge > 0.5) || vF < T.driftMinV * 0.7 || brake || caught || b.lift > 0.32)) {
     b.drift = 0;
     b.recover = 0;
   }
 
   const betaRate = b.betaPrev === undefined ? 0 : (beta - b.betaPrev) / h;
-  const auth = Math.min(1, speedAbs / 10);
+  const auth = Math.min(1, speedAbs / 9);
   if (b.drift) {
     const target =
       into > 0.1
@@ -250,16 +263,11 @@ export function stepDrift(
         : into < -0.1
           ? THREE.MathUtils.lerp(T.driftNeutral, T.driftCounter, -into)
           : T.driftNeutral;
-    const powered = throttle || handbrake;
+    const powered = throttle || nitro || handbrake;
     const targetBeta = -side * (powered ? target : target * T.driftLift);
     const gain = powered ? T.driftGain : T.driftGain * 1.4;
     rDot += ((beta - targetBeta) * gain + betaRate * T.driftDamp) * auth;
 
-    // arcade drift grip: a sliding car's tyres alone only bend the path at
-    // ~0.25 g, so the slide would plough straight on. Top the cornering force
-    // up (perpendicular to the velocity, towards the turn) so the path follows
-    // the rotating body, up to a lateral g set by the steering: into the turn
-    // = tight line, neutral = wider, counter-steer = straighten out.
     if (speedAbs > 3 && vF > 0) {
       const g =
         into > 0.1
@@ -270,39 +278,33 @@ export function stepDrift(
       const cap = g * 9.81 * (powered ? 1 : 0.8);
       const nx = (-vR / speedAbs) * side;
       const ny = (vF / speedAbs) * side;
-      // once the slide is established the full cornering force is available
       const established = cap * clamp(slideAbs / (target * 0.7), 0, 1);
       const want = Math.max(Math.min(speedAbs * Math.abs(b.yawRate), cap), established);
       const extra = Math.max(0, want - (ax * nx + ay * ny));
       ax += nx * extra;
       ay += ny * extra;
-      // speed along the path: on the throttle a drift settles towards a
-      // cruising speed (fast entries bleed off, slow ones pick up a little),
-      // so the line stays predictable; the handbrake keeps its own braking
-      if (throttle && !handbrake) {
+      if ((throttle || nitro) && !handbrake) {
         const ux = vF / speedAbs;
         const uy = vR / speedAbs;
         const along = ax * ux + ay * uy;
-        const wantAlong = clamp((T.driftCruise - speedAbs) * 1.2, -T.driftBleed, 1.2);
+        const cruise = T.driftCruise + (nitro ? 11 : 0);
+        const maxAccel = nitro ? 5.8 : 2.1;
+        const wantAlong = clamp((cruise - speedAbs) * 1.35, -T.driftBleed, maxAccel);
         ax += (wantAlong - along) * ux;
         ay += (wantAlong - along) * uy;
       }
     }
   } else {
-    // stability assist: grip driving stays planted and leftover slides die
-    // out; eased off while the player is deliberately provoking a slide
     b.recover = (b.recover ?? 10) + h;
-    const provoking = handbrake ? (fast ? 1 : 0.6) : throttle ? unlock : 0;
+    const provoking = handbrake ? (fast ? 1 : 0.6) : throttle || nitro ? unlock : 0;
     const k = (1 - provoking) * auth;
-    const boost = b.recover < 1 ? 1.5 : 1;
+    const boost = b.recover < 0.7 ? 1.5 : 1;
     rDot += (beta * T.stabGain * boost + betaRate * T.stabDamp) * k;
   }
   b.betaPrev = beta;
 
-  // arcade assist: well past the target angles, damp the yaw so it doesn't spin out
   const excess = Math.max(0, slideAbs - T.maxSlide * 0.85);
   rDot -= b.yawRate * excess * T.spinDamp;
-  // at a crawl, blend to kinematic steering (no jitter when parked)
   const slow = clamp(1 - speedAbs / 3, 0, 1);
 
   vF += (ax + vR * b.yawRate) * h;
@@ -313,12 +315,105 @@ export function stepDrift(
     b.yawRate += (kin - b.yawRate) * slow;
     vR *= 1 - slow * 0.5;
   }
-  if (!throttle && !brake && Math.abs(vF) < 0.3 && speedAbs < 0.5) {
+  if (!throttle && !nitro && !brake && Math.abs(vF) < 0.3 && speedAbs < 0.5) {
     vF = 0;
     vR = 0;
   }
-  vF = clamp(vF, -12, MAX_VF);
+  vF = clamp(vF, -14, MAX_VF);
 
   b.vF = vF;
   b.vR = vR;
+}
+
+/* ---------------- 6-speed gearbox & turbo engine telemetry ---------------- */
+
+/** Top speed (m/s) of gears 1..6. */
+const GEAR_TOP = [16.5, 27.5, 39.5, 52.0, 64.5, 80.0];
+const IDLE_RPM = 1150;
+const REDLINE_RPM = 8200;
+
+export interface EngineState {
+  /** -1 = R, 1..6 = forward gears */
+  gear: number;
+  /** 1150 .. 8400 */
+  rpm: number;
+  /** 0..1 turbo boost pressure */
+  boost: number;
+  /** > 0 while an exhaust backfire pop is flashing (s) */
+  backfire: number;
+  /** set to true on frames a gear upshift or high-boost lift triggers BOV */
+  bovEvent: boolean;
+  /** set to true on frames an exhaust backfire pops */
+  popEvent: boolean;
+  prevThrottle: boolean;
+}
+
+export function makeEngineState(): EngineState {
+  return { gear: 1, rpm: IDLE_RPM, boost: 0, backfire: 0, bovEvent: false, popEvent: false, prevThrottle: false };
+}
+
+/** Step gearbox, RPM, turbo boost, and exhaust backfire events. Mutates `e`. */
+export function stepEngine(
+  e: EngineState,
+  vF: number,
+  throttle: boolean,
+  drifting: boolean,
+  nitro: boolean,
+  dt: number
+): void {
+  e.bovEvent = false;
+  e.popEvent = false;
+  e.backfire = Math.max(0, e.backfire - dt);
+
+  const kmhAbs = Math.abs(vF);
+  let targetGear = e.gear;
+  if (vF < -0.5) {
+    targetGear = -1;
+  } else {
+    if (targetGear < 1) targetGear = 1;
+    // upshift with hysteresis
+    while (targetGear < 6 && kmhAbs > GEAR_TOP[targetGear - 1] * 0.96) targetGear++;
+    // downshift with hysteresis
+    while (targetGear > 1 && kmhAbs < GEAR_TOP[targetGear - 2] * 0.74) targetGear--;
+  }
+
+  if (targetGear !== e.gear) {
+    const upshift = targetGear > e.gear && e.gear >= 1;
+    e.gear = targetGear;
+    if (upshift && e.boost > 0.35) {
+      e.bovEvent = true;
+      e.popEvent = true;
+      e.backfire = 0.16;
+    }
+  }
+
+  // compute target RPM from wheel speed + slip surge
+  const gIdx = Math.max(0, Math.min(5, (e.gear < 1 ? 1 : e.gear) - 1));
+  const lo = gIdx === 0 ? 0 : GEAR_TOP[gIdx - 1] * 0.52;
+  const hi = GEAR_TOP[gIdx];
+  const frac = clamp((kmhAbs - lo) / Math.max(4, hi - lo), 0, 1.05);
+  let targetRpm = IDLE_RPM + frac * (REDLINE_RPM - IDLE_RPM);
+  if (drifting && (throttle || nitro)) targetRpm = Math.min(REDLINE_RPM + 150, targetRpm + 950);
+  if (nitro) targetRpm = Math.min(REDLINE_RPM + 220, targetRpm + 600);
+  if ((throttle || nitro) && kmhAbs < 1) targetRpm = Math.max(targetRpm, 3400);
+
+  // rev-limiter bounce at top of 6th or redline
+  if (targetRpm > REDLINE_RPM) {
+    targetRpm = REDLINE_RPM - 180 + Math.sin(performance.now() * 0.09) * 180;
+  }
+
+  e.rpm += (targetRpm - e.rpm) * Math.min(1, dt * 14);
+
+  // turbo spool & blow-off valve on sudden lift-off
+  const boostTarget = nitro ? 1 : throttle ? clamp((e.rpm - 2600) / 4800, 0, 0.92) : 0;
+  const boostRate = boostTarget > e.boost ? 4.5 : 8.0;
+  if (e.prevThrottle && !throttle && !nitro && e.boost > 0.48) {
+    e.bovEvent = true;
+    if (e.rpm > 5200) {
+      e.popEvent = true;
+      e.backfire = 0.14;
+    }
+  }
+  e.boost += (boostTarget - e.boost) * Math.min(1, dt * boostRate);
+  e.prevThrottle = throttle || nitro;
 }

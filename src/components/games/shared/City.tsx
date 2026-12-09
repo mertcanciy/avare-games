@@ -89,13 +89,46 @@ function parapetsFor(b: Building): Volume[] {
   ];
 }
 
+function makeWetRoughnessMap(): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#6c6c6c"; // damp asphalt (~0.42 roughness)
+  g.fillRect(0, 0, S, S);
+  // glossy rain puddles (low roughness = dark values)
+  let s = 1337;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 42; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const rx = 14 + rnd() * 38;
+    const ry = 10 + rnd() * 32;
+    const grad = g.createRadialGradient(x, y, 2, x, y, Math.max(rx, ry));
+    grad.addColorStop(0, "rgba(22,22,22,0.92)");
+    grad.addColorStop(0.65, "rgba(42,42,42,0.55)");
+    grad.addColorStop(1, "rgba(108,108,108,0)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
 export default function City({
   city,
   night = 0,
+  wetRoad = false,
 }: {
   city: CityData;
   /** 0 = day … 1 = night: lit windows, glowing lamps and storefronts */
   night?: number;
+  /** rain-slicked reflective night asphalt (used by Drift) */
+  wetRoad?: boolean;
   /** @deprecated kept for older call sites */
   lampSpacing?: number;
   /** @deprecated kept for older call sites */
@@ -131,8 +164,21 @@ export default function City({
     const s = city.size + 4;
     t.repeat.set(s / 8, s / 8);
     t.needsUpdate = true;
+    if (wetRoad) {
+      const rMap = makeWetRoughnessMap();
+      rMap.repeat.set(s / 28, s / 28);
+      rMap.needsUpdate = true;
+      return new THREE.MeshStandardMaterial({
+        map: t,
+        roughnessMap: rMap,
+        roughness: 0.95,
+        metalness: 0.28,
+        envMapIntensity: 2.2,
+        color: "#cfd8ea",
+      });
+    }
     return new THREE.MeshStandardMaterial({ map: t, roughness: 0.93, metalness: 0, color: "#ffffff" });
-  }, [city.size]);
+  }, [city.size, wetRoad]);
 
   const segments = useMemo(() => {
     const out: { x: number; z: number; rotY: number }[] = [];

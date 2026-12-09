@@ -39,15 +39,18 @@ export const GAMES: GameInfo[] = [
   {
     slug: "drift",
     title: "Drift",
-    subtitle: "Gece şehrinde sokak drifti",
+    subtitle: "Islak gece asfaltında sokak drifti ve N2O",
     description:
-      "Şehrin kapatılmış sokaklarında gece drift etkinliği. Hızlan, virajdan önce el frenine dokun, A/D ile açıyı tut, kavşakları yan yan dön. Drift zinciri uzadıkça çarpan büyür.",
-    goal: "Sarı ışıklı kapılardan sırayla geç, virajları drift ederek dön ve köşe bonusu topla. En iyi tur süreni geliştir; sert çarparsan zincir kopar.",
+      "Yağmur sonrası neon ışıklı gece sokaklarında sokak drifti. Hızlan, virajdan önce el frenine dokun, duvar sıyrığı ve ters geçişlerle drift zincirini büyüt; driftle dolan N2O'yu viraj çıkışında patlat.",
+    goal: "Sarı ışıklı kapılardan sırayla geç, neon clipping bölgelerinde yan yan kay, duvar sıyrığı ve ters geçişlerle ×5 çarpana ulaş. En iyi tur süreni kır.",
     controls: [
       { keys: ["W", "S"], label: "gaz / fren-geri" },
       { keys: ["A", "D"], label: "direksiyon, driftte açıyı ayarlar" },
       { keys: ["Space"], label: "el freni: hızlıyken dokun, drifte gir" },
-      { keys: ["C"], label: "kamera" },
+      { keys: ["Shift"], label: "N2O nitro: driftle dolar, viraj çıkışında fırlatır" },
+      { keys: ["C"], label: "kamera (Takip / Alçak / Kaput)" },
+      { keys: ["V"], label: "araç rengi & neon değiştir" },
+      { keys: ["M"], label: "motor & lastik sesini aç / kapat" },
       { keys: ["R"], label: "son kapıya dön" },
     ],
     accent: "#9333ea",

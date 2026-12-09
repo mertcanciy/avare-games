@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import City from "./shared/City";
@@ -10,7 +10,7 @@ import { WorldAtmosphere, WorldEffects, CANVAS_GL, CANVAS_RESIZE, PRESETS, useCa
 import { useKeys, makeEdge } from "./shared/useKeys";
 import { isTouchDevice, virtualSteer } from "./shared/input";
 import { useTouchPrefs } from "./shared/touchPrefs";
-import { stepDrift, TYRE, type DriftBody } from "./cars/driftPhysics";
+import { makeEngineState, stepDrift, stepEngine, TYRE, type DriftBody } from "./cars/driftPhysics";
 import Particles, { type ParticleHandle } from "./shared/Particles";
 import TireSmoke, { type SmokeHandle } from "./cars/TireSmoke";
 import TrafficFleet, { type FleetCar } from "./cars/TrafficFleet";
@@ -18,10 +18,14 @@ import { buildCar, type CarType } from "./cars/carGeometry";
 import { TRAFFIC_PAINTS } from "./cars/carMaterials";
 import { ROUTE_GAP, STALL_D, STALL_N, STALL_W, STALL_X0, ROW_Z0 } from "./cars/plaza";
 import { HudStack, HudStat, HudCenter, HudBanner, HudHint, HudEdge } from "./shared/GameHud";
-import { buildTrack, collideBlocks, BoxGrid, type Box, type Push } from "./drift/route";
+import { buildTrack, collideBlocks, BoxGrid, type Box, type Push, type Track } from "./drift/route";
 import TrackProps, { type CarProbe } from "./drift/Track";
 import Plaza, { MASTS } from "./drift/Plaza";
 import SkidMarks, { type SkidEmit } from "./drift/SkidMarks";
+import LightTrails, { type TrailEmit } from "./drift/LightTrails";
+import SpeedLines, { type SpeedLineState } from "./drift/SpeedLines";
+import { DriftAudio } from "./drift/driftAudio";
+import { CAM_LABELS, CAR_STYLES, DriftComboOverlay, MiniMap, QuickToolbar, TachCluster } from "./drift/DriftHud";
 import { getGame } from "@/lib/games";
 import { trackScore } from "@/lib/sessionScore";
 
@@ -37,6 +41,7 @@ const CAR_R = 1.0;
 const CORNER_MIN = 0.4;
 const CORNER_ZONE = 40;
 const LAP_BONUS = 1000;
+const BANK_GRACE = 1.8;
 /** on-screen wheel response: steer = slide^WHEEL_EXPO */
 const WHEEL_EXPO = 1.6;
 
@@ -48,11 +53,20 @@ const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _rw = [new THREE.Vector3(), new THREE.Vector3()];
 const _push: Push = { x: 0, z: 0, depth: 0 };
+const _nearPush: Push = { x: 0, z: 0, depth: 0 };
+const _glowCol = new THREE.Color();
+const _nitroCol = new THREE.Color("#00f0ff");
 
 interface Hud {
   speed: number;
+  rpm: number;
+  gear: number;
+  boost: number;
+  nitro: number;
+  nitroOn: boolean;
   drifting: boolean;
   chain: number;
+  grace: number;
   mult: number;
   total: number;
   angle: number;
@@ -66,6 +80,12 @@ interface Hud {
   best: number;
   navDeg: number;
   navDist: number;
+  mapX: number;
+  mapZ: number;
+  mapH: number;
+  camMode: number;
+  styleIdx: number;
+  muted: boolean;
   edge: boolean;
   tip: boolean;
   idle: boolean;
@@ -73,8 +93,14 @@ interface Hud {
 
 const HUD0: Hud = {
   speed: 0,
+  rpm: 1150,
+  gear: 1,
+  boost: 0,
+  nitro: 0.55,
+  nitroOn: false,
   drifting: false,
   chain: 0,
+  grace: 0,
   mult: 1,
   total: 0,
   angle: 0,
@@ -88,10 +114,21 @@ const HUD0: Hud = {
   best: 0,
   navDeg: 0,
   navDist: 0,
+  mapX: -60,
+  mapZ: 0,
+  mapH: Math.PI / 2,
+  camMode: 0,
+  styleIdx: 0,
+  muted: false,
   edge: false,
   tip: true,
   idle: true,
 };
+
+interface SceneActions {
+  cycleStyle: () => void;
+  toggleMute: () => void;
+}
 
 function smoothAngle(cur: number, target: number, k: number) {
   let d = target - cur;
@@ -106,7 +143,17 @@ const fmtTime = (t: number) => {
 };
 
 /* ---------- main scene ---------- */
-function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => void }) {
+function DriftScene({
+  started,
+  track,
+  onHud,
+  actionsRef,
+}: {
+  started: boolean;
+  track: Track;
+  onHud: (h: Hud) => void;
+  actionsRef: React.RefObject<SceneActions | null>;
+}) {
   const city = useMemo(
     () =>
       generateCity({
@@ -120,7 +167,6 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       }),
     []
   );
-  const track = useMemo(() => buildTrack(), []);
   const plazaHalf = (city.plaza?.w ?? 168) / 2 - city.roadWidth / 2;
 
   // parked cars: along the route's curbs + a few in the plaza stalls (lights off)
@@ -179,12 +225,16 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
   const smoke = useRef<SmokeHandle>(null);
   const sparks = useRef<ParticleHandle>(null);
   const skid = useRef<SkidEmit>({ active: false, pts: [new THREE.Vector3(), new THREE.Vector3()], strength: 0 });
+  const trail = useRef<TrailEmit>({ active: false, pts: [new THREE.Vector3(), new THREE.Vector3()], intensity: 0, nitro: false, reset: 0 });
+  const speedLines = useRef<SpeedLineState>({ intensity: 0, nitro: false });
   const focus = useRef<THREE.Vector3>(new THREE.Vector3(track.start.x, 0, track.start.z));
   const nextGate = useRef(0);
   const conesReset = useRef(0);
+  const audioRef = useRef<DriftAudio | null>(null);
 
   const st = useRef({
     body: { vF: 0, vR: 0, yawRate: 0, steer: 0, aLong: 0 } as DriftBody,
+    engine: makeEngineState(),
     pos: new THREE.Vector3(track.start.x, 0, track.start.z),
     prevPos: new THREE.Vector3(track.start.x, 0, track.start.z),
     stepPrev: new THREE.Vector3(track.start.x, 0, track.start.z),
@@ -201,12 +251,21 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
     rollV: 0,
     pitch: 0,
     pitchV: 0,
+    nitro: 0.55,
+    nitroOn: false,
     driftTime: 0,
     chain: 0,
     bankTimer: 0,
     total: 0,
-    hood: false,
+    camMode: 0,
+    styleIdx: 0,
+    styleDirty: false,
+    muted: false,
     mult: 1,
+    wallTapCd: 0,
+    transCd: 0,
+    fastDriftAwarded: false,
+    fastDriftT: 0,
     bannerId: 0,
     bannerText: "",
     bannerSub: "",
@@ -236,18 +295,58 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
     edge: false,
   });
 
-  // dev-only handle for headless tests
+  // audio lifecycle
   useEffect(() => {
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __drift?: unknown }).__drift = st.current;
+    const a = new DriftAudio();
+    audioRef.current = a;
+    return () => {
+      a.dispose();
+      audioRef.current = null;
+    };
   }, []);
 
-  const banner = (text: string, sub = "") => {
+  useEffect(() => {
+    if (started) audioRef.current?.warm();
+  }, [started]);
+
+  const banner = useCallback((text: string, sub = "") => {
     const s = st.current;
     s.bannerId++;
     s.bannerText = text;
     s.bannerSub = sub;
-    s.bannerT = 1.4;
-  };
+    s.bannerT = 1.45;
+  }, []);
+
+  const cycleStyle = useCallback(() => {
+    const s = st.current;
+    s.styleIdx = (s.styleIdx + 1) % CAR_STYLES.length;
+    s.styleDirty = true;
+    banner(CAR_STYLES[s.styleIdx].name, "Araç stili");
+  }, [banner]);
+
+  const toggleMute = useCallback(() => {
+    const s = st.current;
+    s.muted = !s.muted;
+    audioRef.current?.setMuted(s.muted);
+  }, []);
+
+  useEffect(() => {
+    actionsRef.current = { cycleStyle, toggleMute };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, cycleStyle, toggleMute]);
+
+  const handleConeHit = useCallback(() => {
+    const s = st.current;
+    audioRef.current?.playImpact(3);
+    if (s.drifting) {
+      s.chain += 100;
+      s.nitro = Math.min(1, s.nitro + 0.05);
+      s.bankTimer = 0;
+      if (s.bannerT <= 0.1) banner("Koni Temizliği!", "+100 · +N2O");
+    }
+  }, [banner]);
 
   // dev-only handle for headless tests
   const gl = useThree((x) => x.gl);
@@ -293,22 +392,40 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
     if (started) s.playT += dt;
 
     if (started) {
-      if (edge(k, "KeyC")) s.hood = !s.hood;
+      if (edge(k, "KeyC")) s.camMode = (s.camMode + 1) % CAM_LABELS.length;
       if (edge(k, "KeyR")) respawn();
+      if (edge(k, "KeyV")) cycleStyle();
+      if (edge(k, "KeyM")) toggleMute();
     }
     if (s.bannerT > 0) s.bannerT -= dt;
+    if (s.wallTapCd > 0) s.wallTapCd -= dt;
+    if (s.transCd > 0) s.transCd -= dt;
     s.shake = Math.max(0, s.shake - dt * 2.5);
 
+    const brakeHeld = started && (k.has("KeyS") || k.has("ArrowDown"));
+    const throttle = started && (k.has("KeyW") || k.has("ArrowUp") || (autoGas && !brakeHeld));
+    const hb = started && k.has("Space");
+    const nitroKey = started && (k.has("ShiftLeft") || k.has("ShiftRight"));
+    const nitroOn = nitroKey && !brakeHeld && s.nitro > 0.02;
+    s.nitroOn = nitroOn;
+
     if (started) {
+      if (nitroOn) {
+        s.nitro = Math.max(0, s.nitro - dt * 0.36);
+      } else if (s.vel.length() > 22) {
+        // gentle passive trickle at cruising speed
+        s.nitro = Math.min(1, s.nitro + dt * 0.012);
+      }
       s.acc += dt;
       while (s.acc >= SUB) {
         s.prevPos.copy(s.pos);
         s.prevHeading = s.heading;
-        step(SUB);
+        step(SUB, nitroOn);
         s.acc -= SUB;
       }
       if (s.lapOn) s.lapT += dt;
     }
+
     // render between the last two physics states (physics runs at a fixed 120 Hz)
     const alpha = started ? s.acc / SUB : 1;
     const rp = s.rPos.lerpVectors(s.prevPos, s.pos, alpha);
@@ -321,27 +438,47 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
     const vF = Math.sin(s.heading) * s.vel.x + Math.cos(s.heading) * s.vel.z;
     const vR = Math.cos(s.heading) * s.vel.x - Math.sin(s.heading) * s.vel.z;
     const slip = Math.atan2(Math.abs(vR), Math.abs(vF));
-    // rear-axle slide (tyre smoke even before drift mode latches)
     const rearSlip = Math.atan2(Math.abs(vR - TYRE.b * s.yawRate), Math.abs(vF) + 0.5);
-    // a drift scores while drift mode is on and the car is really sideways
-    const drifting = !!s.body.drift && slip > 10 * DEG && slip < 80 * DEG && vF > 7;
+    const drifting = !!s.body.drift && slip > 9.5 * DEG && slip < 82 * DEG && vF > 7;
     s.slip = slip;
     s.drifting = drifting;
     focus.current.copy(rp);
 
+    // ---- 6-speed gearbox + turbo + audio ----
+    if (started) {
+      stepEngine(s.engine, vF, throttle, drifting, nitroOn, dt);
+      if (s.engine.bovEvent) audioRef.current?.triggerBov();
+      if (s.engine.popEvent) audioRef.current?.triggerBackfire();
+    }
+    const tireSlipAud = started && speed > 4 && (drifting || hb || (rearSlip > 9 * DEG && speed > 9))
+      ? THREE.MathUtils.clamp((Math.max(slip, rearSlip) - 0.14) * 1.8, 0.12, 1)
+      : 0;
+    audioRef.current?.update({
+      rpm: s.engine.rpm,
+      throttle,
+      boost: s.engine.boost,
+      tireSlip: tireSlipAud,
+      speed,
+      nitro: nitroOn,
+      active: started,
+    });
+
     // ---- suspension: spring-damper roll / pitch driven by accelerations ----
-    const rollTarget = THREE.MathUtils.clamp(s.aLat * 0.0075, -0.085, 0.085);
-    const pitchTarget = THREE.MathUtils.clamp(-s.aLong * 0.0055, -0.055, 0.055);
+    const rollTarget = THREE.MathUtils.clamp(s.aLat * 0.0078, -0.09, 0.09);
+    const pitchTarget = THREE.MathUtils.clamp(-s.aLong * 0.0058 - (nitroOn ? 0.018 : 0), -0.065, 0.065);
     s.rollV += ((rollTarget - s.roll) * 70 - s.rollV * 9) * dt;
     s.roll += s.rollV * dt;
     s.pitchV += ((pitchTarget - s.pitch) * 60 - s.pitchV * 8.5) * dt;
     s.pitch += s.pitchV * dt;
 
-    // ---- car transform ----
+    // ---- car transform + exhaust flames + dynamic underglow ----
     const g = car.current;
-    const throttle = started && (k.has("KeyW") || k.has("ArrowUp") || (autoGas && !k.has("KeyS")));
-    const hb = started && k.has("Space");
     if (g?.group) {
+      if (s.styleDirty) {
+        s.styleDirty = false;
+        const stCol = CAR_STYLES[s.styleIdx];
+        if (g.paintMat) g.paintMat.color.set(stCol.paint);
+      }
       g.group.position.set(rp.x, 0, rp.z);
       g.group.rotation.y = rh;
       if (g.body) {
@@ -350,27 +487,83 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       }
       for (const w of g.frontAxle) if (w) w.rotation.y = s.steer * 0.55;
       const spinF = (vF / WHEEL_R) * dt;
-      // rear wheels spin faster than the road while power-sliding
-      const rearSpin = hb ? 0 : spinF * (drifting && throttle ? 1.8 : 1);
+      const rearSpin = hb ? 0 : spinF * (drifting && (throttle || nitroOn) ? 1.9 : 1);
       g.wheels.forEach((w, i) => {
         if (w) w.rotation.x += i < 2 ? spinF : rearSpin;
       });
-      if (g.tailMat) g.tailMat.emissiveIntensity = k.has("KeyS") || k.has("Space") || k.has("ArrowDown") ? 4.5 : 1.6;
+      if (g.tailMat) g.tailMat.emissiveIntensity = brakeHeld || hb ? 4.8 : drifting ? 2.8 : 1.7;
+
+      // exhaust flames: electric cyan N2O jets or orange backfire pops
+      if (g.exhaustFlames && g.flameOuterMat && g.flameInnerMat) {
+        const pop = s.engine.backfire > 0;
+        if (nitroOn) {
+          g.exhaustFlames.visible = true;
+          const flick = 0.85 + Math.sin(s.t * 68) * 0.2 + Math.random() * 0.25;
+          g.exhaustFlames.scale.set(1.05, 1.05, flick * 1.35);
+          g.flameOuterMat.color.set("#0ea5e9");
+          g.flameInnerMat.color.set("#e0f2fe");
+        } else if (pop) {
+          g.exhaustFlames.visible = true;
+          const p = s.engine.backfire / 0.16;
+          g.exhaustFlames.scale.set(0.85, 0.85, 0.5 + p * 0.65);
+          g.flameOuterMat.color.set("#ff6a00");
+          g.flameInnerMat.color.set("#fff7d6");
+        } else {
+          g.exhaustFlames.visible = false;
+        }
+      }
+
+      // dynamic neon underglow: pulses with drift multiplier, shifts electric cyan on N2O
+      if (g.underglowMat && g.underglowLight) {
+        const baseGlow = CAR_STYLES[s.styleIdx].glow;
+        _glowCol.set(baseGlow);
+        if (nitroOn) {
+          _glowCol.lerp(_nitroCol, 0.8);
+          g.underglowMat.opacity = 0.78 + Math.sin(s.t * 24) * 0.1;
+          g.underglowLight.intensity = 15;
+        } else if (drifting) {
+          const pulse = 0.62 + Math.min(0.28, (s.mult - 1) * 0.08) + Math.sin(s.t * 14) * 0.08;
+          g.underglowMat.opacity = pulse;
+          g.underglowLight.intensity = 10 + Math.min(5, s.mult);
+        } else {
+          g.underglowMat.opacity = 0.56;
+          g.underglowLight.intensity = 8;
+        }
+        g.underglowMat.color.copy(_glowCol);
+        g.underglowLight.color.copy(_glowCol);
+      }
     }
 
-    // ---- smoke + skid emit points (rear wheels, world space) ----
+    // ---- smoke + skid + taillight trails + speed lines ----
     _fwd.set(Math.sin(rh), 0, Math.cos(rh));
     _right.set(Math.cos(rh), 0, -Math.sin(rh));
+
+    // taillight trails (NFSU2 signature night streaks)
+    const trailInt = started && speed > 14
+      ? THREE.MathUtils.clamp((speed - 14) / 36 + (brakeHeld ? 0.45 : 0) + (drifting ? 0.35 : 0) + (nitroOn ? 0.5 : 0), 0, 1)
+      : 0;
+    trail.current.active = started && s.camMode !== 2 && trailInt > 0.05;
+    trail.current.intensity = trailInt;
+    trail.current.nitro = nitroOn;
+    trail.current.pts[0].copy(rp).addScaledVector(_fwd, -2.18).addScaledVector(_right, -0.72).setY(0.76);
+    trail.current.pts[1].copy(rp).addScaledVector(_fwd, -2.18).addScaledVector(_right, 0.72).setY(0.76);
+
+    // radial speed-warp lines (only once moving fast: >65 km/h on N2O, >155 km/h normal)
+    const speedWarp = started ? THREE.MathUtils.clamp((speed - 43) / 26, 0, 0.85) : 0;
+    const nitroWarp = nitroOn && speed > 18 ? THREE.MathUtils.clamp((speed - 18) / 22, 0, 1) * 0.85 : 0;
+    speedLines.current.intensity = Math.max(speedWarp, nitroWarp);
+    speedLines.current.nitro = nitroOn;
+
     const wheelSlide = started && speed > 4 && (drifting || hb || (rearSlip > 9 * DEG && speed > 9));
     if (wheelSlide) {
       _rw[0].copy(rp).addScaledVector(_fwd, -1.3).addScaledVector(_right, -0.82);
       _rw[1].copy(rp).addScaledVector(_fwd, -1.3).addScaledVector(_right, 0.82);
-      const intensity = THREE.MathUtils.clamp((Math.max(slip, rearSlip) - 0.15) * 1.6 + speed * 0.012, 0.15, 1);
+      const intensity = THREE.MathUtils.clamp((Math.max(slip, rearSlip) - 0.14) * 1.7 + speed * 0.012, 0.18, 1);
       skid.current.active = true;
       skid.current.pts[0].copy(_rw[0]);
       skid.current.pts[1].copy(_rw[1]);
-      skid.current.strength = 0.25 + intensity * 0.5;
-      s.smokeAcc += dt * (8 + intensity * 30);
+      skid.current.strength = 0.28 + intensity * 0.54;
+      s.smokeAcc += dt * (10 + intensity * 36);
       while (s.smokeAcc >= 1) {
         s.smokeAcc -= 1;
         for (const p of _rw) {
@@ -379,12 +572,12 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
             p.x + (Math.random() - 0.5) * jitter,
             0.35 + Math.random() * 0.2,
             p.z + (Math.random() - 0.5) * jitter,
-            s.vel.x * 0.18 + (Math.random() - 0.5) * 1.6,
-            0.4 + Math.random() * 0.6,
-            s.vel.z * 0.18 + (Math.random() - 0.5) * 1.6,
-            0.8 + Math.random() * 0.5,
-            1.6 + Math.random() * 1.2,
-            0.22 + intensity * 0.3
+            s.vel.x * 0.18 + (Math.random() - 0.5) * 1.8,
+            0.45 + Math.random() * 0.65,
+            s.vel.z * 0.18 + (Math.random() - 0.5) * 1.8,
+            0.85 + Math.random() * 0.55,
+            1.7 + Math.random() * 1.25,
+            0.24 + intensity * 0.34
           );
         }
       }
@@ -392,11 +585,12 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       skid.current.active = false;
     }
 
-    // ---- camera ----
-    const near = s.hood ? 0.1 : 0.2;
+    // ---- camera (3 modes: Chase, Low Action, Hood) ----
+    const isHood = s.camMode === 2;
+    const isLow = s.camMode === 1;
+    const near = isHood ? 0.1 : 0.2;
     if (cam.near !== near) cam.near = near;
     if (debugCam === "look") {
-      // dev: fixed camera from ?px&py&pz → ?tx&ty&tz
       const q = new URLSearchParams(window.location.search);
       const n = (key: string, d: number) => Number(q.get(key) ?? d);
       cam.position.set(n("px", 0), n("py", 10), n("pz", 0));
@@ -418,79 +612,141 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       cam.lookAt(rp.x, 0.65, rp.z);
       cam.fov = 45;
       cam.updateProjectionMatrix();
-    } else if (s.hood) {
-      _camPos.copy(rp).addScaledVector(_fwd, 0.3).setY(1.18);
+    } else if (isHood) {
+      _camPos.copy(rp).addScaledVector(_fwd, 0.32).setY(1.18);
       _look.copy(rp).addScaledVector(_fwd, 14).setY(0.9);
       cam.position.copy(_camPos);
       cam.lookAt(_look);
       cam.rotateZ(-s.roll * 0.6);
-      cam.fov += (72 + Math.min(12, speed * 0.25) - cam.fov) * Math.min(1, 4 * dt);
+      const targetFov = 72 + Math.min(14, speed * 0.24) + (nitroOn ? 8 : 0);
+      cam.fov += (targetFov - cam.fov) * Math.min(1, 5 * dt);
       cam.updateProjectionMatrix();
     } else {
-      // yaw follows a blend of heading and travel direction, critically damped
       let targetYaw = rh;
       if (speed > 3) {
         const velYaw = Math.atan2(s.vel.x, s.vel.z);
-        const back = Math.cos(velYaw - rh) < -0.2; // reversing
-        if (!back) targetYaw = smoothAngle(rh, velYaw, 0.5);
+        const back = Math.cos(velYaw - rh) < -0.2;
+        if (!back) targetYaw = smoothAngle(rh, velYaw, drifting ? 0.62 : 0.45);
       }
       if (!s.camInit) s.camYaw = targetYaw;
-      s.camYaw = smoothAngle(s.camYaw, targetYaw, 1 - Math.exp(-3.6 * dt));
-      const dist = 7.2 + Math.min(2.2, speed * 0.045);
-      const height = 2.5 + Math.min(0.9, speed * 0.018);
+      s.camYaw = smoothAngle(s.camYaw, targetYaw, 1 - Math.exp(-(isLow ? 4.8 : 3.8) * dt));
+      const baseDist = isLow ? 5.3 : 6.9;
+      const baseH = isLow ? 1.65 : 2.35;
+      const dist = baseDist + Math.min(2.3, speed * 0.04) + (nitroOn ? 0.85 : 0);
+      const height = baseH + Math.min(0.75, speed * 0.014);
       _camPos.set(rp.x - Math.sin(s.camYaw) * dist, height, rp.z - Math.cos(s.camYaw) * dist);
-      // smooth, low-frequency shake (impacts + a little at speed)
-      const sh = s.shake * 0.35 + Math.min(0.03, speed * 0.0006);
-      _camPos.x += Math.sin(s.t * 23.1) * sh;
-      _camPos.y += Math.sin(s.t * 19.7 + 1.3) * sh;
-      _look.copy(rp).addScaledVector(_fwd, 2.5).setY(1.0);
+      const sh = s.shake * 0.35 + Math.min(0.032, speed * 0.00055) + (nitroOn ? 0.038 : 0);
+      _camPos.x += Math.sin(s.t * 25.1) * sh;
+      _camPos.y += Math.sin(s.t * 21.7 + 1.3) * sh;
+      _look.copy(rp).addScaledVector(_fwd, isLow ? 3.2 : 2.6).setY(isLow ? 0.88 : 1.0);
       if (!s.camInit) {
         cam.position.copy(_camPos);
         s.camLook.copy(_look);
         s.camInit = true;
       } else {
-        cam.position.lerp(_camPos, 1 - Math.exp(-9 * dt));
+        cam.position.lerp(_camPos, 1 - Math.exp(-9.5 * dt));
         s.camLook.lerp(_look, 1 - Math.exp(-14 * dt));
       }
       cam.lookAt(s.camLook);
-      cam.fov += (62 + Math.min(14, speed * 0.3) - cam.fov) * Math.min(1, 4 * dt);
+      const targetFov = (isLow ? 68 : 62) + Math.min(14, speed * 0.26) + (nitroOn ? 9.5 : 0);
+      cam.fov += (targetFov - cam.fov) * Math.min(1, 5.5 * dt);
       cam.updateProjectionMatrix();
     }
 
-    // ---- score ----
+    // ---- score, N2O refill & NFSU2 style bonuses ----
     if (drifting) {
       s.driftTime += dt;
-      const mult = 1 + Math.min(3, Math.floor(s.driftTime / 1.5) * 0.5);
-      // angle reward saturates around 40 deg so clean, held drifts beat wild ones
-      s.chain += speed * Math.min(slip, 0.7) * dt * 12 * mult;
+      const mult = 1 + Math.min(4, Math.floor(s.driftTime / 1.4) * 0.5);
+      // angle reward saturates around 45 deg
+      s.chain += speed * Math.min(slip, 0.78) * dt * 11 * mult;
       s.bankTimer = 0;
       s.mult = mult;
+      // drifting refills N2O!
+      if (!nitroOn) {
+        s.nitro = Math.min(1, s.nitro + dt * (0.075 + Math.min(0.11, slip * 0.14)));
+      }
+
+      // high-speed drift bonus (> 115 km/h for 0.6s)
+      if (speed * 3.6 > 115) {
+        s.fastDriftT += dt;
+        if (s.fastDriftT > 0.6 && !s.fastDriftAwarded) {
+          s.fastDriftAwarded = true;
+          s.chain += 300;
+          s.nitro = Math.min(1, s.nitro + 0.09);
+          audioRef.current?.playBonus(false);
+          banner("Tam Gaz Drift!", "+300 · +N2O");
+        }
+      }
+
+      // near-wall drift tap ("Duvar Sıyrığı")
+      if (s.wallTapCd <= 0 && speed > 14) {
+        const rx = rp.x - _fwd.x * AXLE;
+        const rz = rp.z - _fwd.z * AXLE;
+        _nearPush.x = _nearPush.z = _nearPush.depth = 0;
+        collideBlocks(rx, rz, CAR_R + 1.55, _nearPush);
+        obstacles.collide(rx, rz, CAR_R + 1.55, _nearPush);
+        if (_nearPush.depth > 0.1 && _nearPush.depth < 1.35) {
+          s.wallTapCd = 2.6;
+          s.chain += 250;
+          s.nitro = Math.min(1, s.nitro + 0.08);
+          audioRef.current?.playBonus(false);
+          banner("Duvar Sıyrığı!", "+250 · +N2O");
+        }
+      }
     } else {
-      s.driftTime = 0;
-      s.mult = 1;
+      s.fastDriftT = 0;
       s.bankTimer += dt;
-      if (s.chain > 0 && s.bankTimer > 1.2) {
+      if (s.chain > 0 && s.bankTimer > BANK_GRACE) {
         const banked = Math.round(s.chain);
         s.total += banked;
         s.chain = 0;
-        if (banked > 200 && s.bannerT <= 0) banner(`+${banked}`);
+        s.driftTime = 0;
+        s.mult = 1;
+        s.fastDriftAwarded = false;
+        if (banked >= 250) {
+          audioRef.current?.playBonus(banked >= 1200);
+          if (s.bannerT <= 0) banner(`+${banked}`, banked >= 1500 ? "Efsane Drift!" : undefined);
+        }
+      } else if (s.chain <= 0) {
+        s.driftTime = 0;
+        s.mult = 1;
+        s.fastDriftAwarded = false;
+      }
+    }
+
+    // smooth chicane transition bonus (detected by driftPhysics)
+    if (s.body.transition) {
+      s.body.transition = 0;
+      if (s.transCd <= 0 && s.chain > 60) {
+        s.transCd = 1.6;
+        s.chain += 200;
+        s.bankTimer = 0;
+        s.nitro = Math.min(1, s.nitro + 0.1);
+        audioRef.current?.playBonus(false);
+        banner("Ters Geçiş!", "+200 · +N2O");
       }
     }
 
     // ---- HUD 10Hz ----
     s.hudT += dt;
-    if (s.hudT > 0.1) {
+    if (s.hudT > 0.09) {
       s.hudT = 0;
       const gate = track.gates[nextGate.current];
       const toX = gate.x - rp.x;
       const toZ = gate.z - rp.z;
       const yawTo = Math.atan2(toX, toZ);
-      const viewYaw = s.hood ? rh : s.camYaw;
+      const viewYaw = isHood ? rh : s.camYaw;
       const rel = Math.atan2(Math.sin(yawTo - viewYaw), Math.cos(yawTo - viewYaw));
       const nh: Hud = {
         speed: Math.round(speed * 3.6),
+        rpm: Math.round(s.engine.rpm / 50) * 50,
+        gear: s.engine.gear,
+        boost: Math.round(s.engine.boost * 20) / 20,
+        nitro: Math.round(s.nitro * 50) / 50,
+        nitroOn,
         drifting,
         chain: Math.round(s.chain),
+        grace: drifting ? 1 : s.chain > 0 ? Math.max(0, 1 - s.bankTimer / BANK_GRACE) : 0,
         mult: s.mult,
         total: s.total,
         angle: Math.round(slip / DEG),
@@ -502,9 +758,14 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
         lap: s.lap,
         lapTime: Math.floor(s.lapT * 10) / 10,
         best: s.best,
-        // screen: + yaw is to the left, CSS rotate + is clockwise
         navDeg: Math.round(-rel / DEG / 3) * 3,
         navDist: Math.round(Math.hypot(toX, toZ) / 5) * 5,
+        mapX: Math.round(rp.x),
+        mapZ: Math.round(rp.z),
+        mapH: Math.round(rh * 20) / 20,
+        camMode: s.camMode,
+        styleIdx: s.styleIdx,
+        muted: s.muted,
         edge: s.edge,
         tip: s.playT < 14,
         idle: speed < 2,
@@ -534,14 +795,17 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       stt.yawRate = 0;
       stt.steer = 0;
       stt.body = { vF: 0, vR: 0, yawRate: 0, steer: 0, aLong: 0 };
+      stt.engine = makeEngineState();
       stt.chain = 0;
       stt.driftTime = 0;
+      stt.mult = 1;
       stt.zone = -1;
       stt.preDrift = 0;
       stt.camInit = false;
+      trail.current.reset++;
     }
 
-    function step(h: number) {
+    function step(h: number, nitro: boolean) {
       const stt = st.current;
       const b = stt.body;
       const fwdX = Math.sin(stt.heading);
@@ -554,44 +818,34 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       const handbrake = k.has("Space");
       const brake = k.has("KeyS") || k.has("ArrowDown");
       const gas = k.has("KeyW") || k.has("ArrowUp") || (autoGas && !brake);
-      // on-screen wheel: analog with an expo curve (small slides = fine corrections, a full
-      // slide still = full lock); right +, the model wants left +. Keyboard: full lock
       const sv = virtualSteer.value;
       const steerIn = virtualSteer.active
         ? -Math.sign(sv) * Math.pow(Math.abs(sv), WHEEL_EXPO)
         : (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0) - (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0);
 
-      // ---- tyre model (see cars/driftPhysics.ts) ----
       b.vF = bvF;
       b.vR = bvR;
       b.yawRate = stt.yawRate;
       b.steer = stt.steer;
       b.aLong = stt.aLong;
-      stepDrift(b, gas, brake, handbrake, steerIn, h);
+      stepDrift(b, gas, brake, handbrake, steerIn, h, nitro);
       bvF = b.vF;
       bvR = b.vR;
       stt.yawRate = b.yawRate;
       stt.steer = b.steer;
       stt.heading += stt.yawRate * h;
 
-      // accelerations for the suspension (smoothed)
       const aLong = (bvF - stt.vFPrev) / h;
       stt.vFPrev = bvF;
       stt.aLong += (aLong - stt.aLong) * Math.min(1, 10 * h);
       stt.aLat += (stt.yawRate * bvF - stt.aLat) * Math.min(1, 10 * h);
 
-      // back to world space with the NEW heading: the body-frame result
-      // already contains the frame rotation (vR·r terms), so converting with
-      // the old heading would apply it twice (path lags, slip doubles)
       const nfX = Math.sin(stt.heading);
       const nfZ = Math.cos(stt.heading);
       stt.vel.set(nfX * bvF + nfZ * bvR, 0, nfZ * bvF - nfX * bvR);
       stt.stepPrev.copy(stt.pos);
       stt.pos.addScaledVector(stt.vel, h);
 
-      // ---- collision: two circles (front / rear axle) vs blocks + obstacles;
-      // walls take the normal velocity (small bounce) and some tangential
-      // speed, so the car slides along instead of sticking
       let worst = 0;
       for (let oi = 0; oi < 2; oi++) {
         const off = oi === 0 ? AXLE : -AXLE;
@@ -606,16 +860,16 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
         _tmp.set(_push.x, 0, _push.z).normalize();
         worst = Math.max(worst, hitWall(_tmp, cx, cz));
       }
-      // play-area edge (the concrete barrier <City> draws along bounds.max)
       const wall = clampToPlayArea(stt.pos, city, 2.3);
       if (wall) {
         _tmp.set(-wall.nx, 0, -wall.nz);
         worst = Math.max(worst, hitWall(_tmp, stt.pos.x + wall.nx * 2.3, stt.pos.z + wall.nz * 2.3));
       }
       stt.edge = distanceToEdge(stt.pos.x, stt.pos.z, city) < BOUNDARY_WARN;
-      if (worst > 7 && stt.chain > 0) {
+      if (worst > 8.5 && stt.chain > 0) {
         stt.chain = 0;
         stt.driftTime = 0;
+        stt.mult = 1;
         banner("Zincir koptu!", "Duvara sert çarptın");
       }
 
@@ -625,11 +879,11 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
       const before = (stt.stepPrev.x - gt.x) * gt.dx + (stt.stepPrev.z - gt.z) * gt.dz;
       const after = (stt.pos.x - gt.x) * gt.dx + (stt.pos.z - gt.z) * gt.dz;
       const lat = Math.abs((stt.pos.x - gt.x) * -gt.dz + (stt.pos.z - gt.z) * gt.dx);
-      const isDrift = !!b.drift && stt.slip > 10 * DEG;
-      // drift around the upcoming corner counts even before its gate
+      const isDrift = !!b.drift && stt.slip > 9.5 * DEG;
       if (gt.turn !== 0 && Math.hypot(stt.pos.x - gt.cx, stt.pos.z - gt.cz) < CORNER_ZONE && isDrift) stt.preDrift += h;
       if (before < 0 && after >= 0 && lat < gt.half + 2) {
         stt.lastGate = gi;
+        audioRef.current?.playGate();
         if (gi === 0) {
           if (stt.lapOn) {
             stt.lap++;
@@ -637,13 +891,14 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
             const best = !stt.best || lt < stt.best;
             if (best) stt.best = lt;
             stt.total += LAP_BONUS;
+            stt.nitro = Math.min(1, stt.nitro + 0.3);
+            audioRef.current?.playBonus(true);
             banner(`Tur ${stt.lap}: ${fmtTime(lt)}`, best ? `En iyi tur! +${LAP_BONUS}` : `+${LAP_BONUS}`);
             conesReset.current++;
           }
           stt.lapOn = true;
           stt.lapT = 0;
         } else {
-          // corner gate: start judging this corner
           stt.zone = gi;
           stt.zoneDrift = stt.preDrift;
           stt.zoneAngle = 0;
@@ -651,7 +906,6 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
         stt.preDrift = 0;
         nextGate.current = (gi + 1) % track.gates.length;
       }
-      // corner drift bonus once the car leaves the corner
       if (stt.zone >= 0) {
         const zg = track.gates[stt.zone];
         const d = Math.hypot(stt.pos.x - zg.cx, stt.pos.z - zg.cz);
@@ -661,31 +915,32 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
         }
         if (d > CORNER_ZONE) {
           if (stt.zoneDrift >= CORNER_MIN) {
-            const bonus = Math.round((150 + stt.zoneDrift * 220 + (stt.zoneAngle / DEG) * 4) / 10) * 10;
+            const bonus = Math.round((180 + stt.zoneDrift * 240 + (stt.zoneAngle / DEG) * 4.5) / 10) * 10;
             stt.total += bonus;
-            banner(`Köşe drifti! +${bonus}`, `${Math.round(stt.zoneAngle / DEG)}° açı`);
+            stt.nitro = Math.min(1, stt.nitro + 0.14);
+            audioRef.current?.playBonus(false);
+            banner(`Köşe drifti! +${bonus}`, `${Math.round(stt.zoneAngle / DEG)}° açı · +N2O`);
           }
           stt.zone = -1;
         }
       }
     }
 
-    /** Wall response along normal `n` (pointing away from the wall). Returns the impact speed. */
     function hitWall(n: THREE.Vector3, cx: number, cz: number) {
       const stt = st.current;
       const vn = stt.vel.dot(n);
       if (vn >= 0) return 0;
       const impact = -vn;
-      // kill the normal component (+ a small bounce), scrub a little tangential speed
       stt.vel.addScaledVector(n, -vn * 1.15);
-      const scrub = 1 - Math.min(0.3, impact * 0.02);
+      const scrub = 1 - Math.min(0.28, impact * 0.018);
       const vn2 = stt.vel.dot(n);
       _tmp2.copy(stt.vel).addScaledVector(n, -vn2).multiplyScalar(scrub);
       stt.vel.copy(_tmp2).addScaledVector(n, vn2);
-      if (impact > 2) stt.yawRate *= 1 - Math.min(0.5, impact * 0.04);
+      if (impact > 2) stt.yawRate *= 1 - Math.min(0.45, impact * 0.038);
       if (impact > 4) {
         stt.shake = Math.min(1, impact / 18);
-        for (let i = 0; i < Math.min(26, impact * 2); i++) {
+        audioRef.current?.playImpact(impact);
+        for (let i = 0; i < Math.min(28, impact * 2.2); i++) {
           _tmp2.set((Math.random() - 0.5) * 10, Math.random() * 6, (Math.random() - 0.5) * 10).addScaledVector(n, 4);
           sparks.current?.emit(_camPos.set(cx - n.x * CAR_R, 0.5, cz - n.z * CAR_R), _tmp2, { life: 0.5, size: 0.5, color: "#ffb347", grow: 0.2 });
         }
@@ -696,16 +951,18 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
 
   return (
     <>
-      <color attach="background" args={["#0a0f1f"]} />
+      <color attach="background" args={["#080c1c"]} />
       <WorldAtmosphere preset={PRESET} focus={focus} />
-      <City city={city} night={PRESETS[PRESET].night} />
+      <City city={city} night={PRESETS[PRESET].night} wetRoad />
       <Plaza half={plazaHalf} />
-      <TrackProps track={track} nextGate={nextGate} car={probe} resetCones={conesReset} />
+      <TrackProps track={track} nextGate={nextGate} car={probe} resetCones={conesReset} onConeHit={handleConeHit} />
       <TrafficFleet cars={parked} dynamic={false} flares={false} beams={false} lights={false} shadows={false} />
-      <Car ref={car} color="#c2185b" glow={ACCENT} />
+      <Car ref={car} color={CAR_STYLES[0].paint} glow={CAR_STYLES[0].glow} />
       <SkidMarks emitRef={skid} />
-      <TireSmoke ref={smoke} count={700} color="#8e929c" fogColor={PRESETS[PRESET].fog} fogDensity={PRESETS[PRESET].fogDensity} />
-      <Particles ref={sparks} count={240} gravity={-12} drag={1} blending={THREE.AdditiveBlending} />
+      <LightTrails emitRef={trail} />
+      <SpeedLines stateRef={speedLines} />
+      <TireSmoke ref={smoke} count={800} color="#9aa0b0" fogColor={PRESETS[PRESET].fog} fogDensity={PRESETS[PRESET].fogDensity} />
+      <Particles ref={sparks} count={260} gravity={-12} drag={1} blending={THREE.AdditiveBlending} />
       {mapRibbon?.map((g, i) => (
         <mesh key={i} geometry={g}>
           <meshBasicMaterial color="#ffd400" toneMapped={false} />
@@ -719,7 +976,7 @@ function DriftScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => v
 function NavArrow({ deg, label }: { deg: number; label: string }) {
   return (
     <div className="hud-avoid-song pointer-events-none absolute inset-x-0 top-4 flex justify-center short:top-3 narrow:top-[13.5rem]">
-      <div className="flex items-center gap-2.5 rounded-full bg-[#0a0a0a]/85 py-1.5 pl-1.5 pr-4 text-white">
+      <div className="flex items-center gap-2.5 rounded-full bg-[#090c18]/90 py-1.5 pl-1.5 pr-4 text-white ring-1 ring-white/15">
         <span className="grid size-8 place-items-center rounded-full bg-red text-white">
           <svg
             viewBox="0 0 24 24"
@@ -738,6 +995,8 @@ function NavArrow({ deg, label }: { deg: number; label: string }) {
 
 export default function Drift({ started }: { started: boolean }) {
   const [hud, setHud] = useState<Hud>(HUD0);
+  const track = useMemo(() => buildTrack(), []);
+  const actionsRef = useRef<SceneActions | null>(null);
   const gateLabel = hud.gate === 0 ? (hud.lap === 0 && hud.lapTime === 0 ? "Başlangıç" : "Bitiş") : `Kapı ${hud.gate}/${hud.gates - 1}`;
 
   // the 3D tree must not re-render with every HUD update (≈10×/s)
@@ -745,7 +1004,12 @@ export default function Drift({ started }: { started: boolean }) {
   const frameloop = useSceneFrameloop();
   // leaderboard: points earned this visit (lib/sessionScore.ts)
   useEffect(() => trackScore(hud.total), [hud.total]);
-  const scene = useMemo(() => <DriftScene started={started} onHud={setHud} />, [started]);
+  const scene = useMemo(
+    () => <DriftScene started={started} track={track} onHud={setHud} actionsRef={actionsRef} />,
+    [started, track]
+  );
+  const style = CAR_STYLES[hud.styleIdx] ?? CAR_STYLES[0];
+
   return (
     <div className="absolute inset-0">
       <Canvas shadows="percentage" frameloop={frameloop} dpr={dpr} gl={CANVAS_GL} resize={CANVAS_RESIZE} camera={{ fov: 62, near: 0.2, far: 3000, position: [-68, 3, 0] }}>
@@ -766,31 +1030,52 @@ export default function Drift({ started }: { started: boolean }) {
           accent="#0284c7"
           sub={hud.best ? `En iyi ${fmtTime(hud.best)}` : undefined}
         />
-        <HudStat label="Hız" value={`${hud.speed} km/h`} accent="#14141f" />
+        <HudStat label="Hız" value={`${hud.speed} km/h`} accent={hud.nitroOn ? "#00f0ff" : "#14141f"} />
       </HudStack>
-      {hud.drifting && (
-        <div className="hud-avoid-song pointer-events-none absolute inset-x-0 top-[4.6rem] flex justify-center short:top-14 narrow:top-28">
-          <span
-            className="text-3xl font-black italic tracking-widest animate-pulse short:text-2xl"
-            style={{ color: ACCENT, WebkitTextStroke: "1px rgba(255,255,255,0.9)" }}
-          >
-            DRIFT {hud.mult > 1 ? `×${hud.mult.toFixed(1)}` : ""}
-          </span>
-        </div>
+
+      {started && (
+        <>
+          <DriftComboOverlay
+            drifting={hud.drifting}
+            chain={hud.chain}
+            mult={hud.mult}
+            angle={hud.angle}
+            grace={hud.grace}
+            accent={style.glow}
+          />
+          <TachCluster
+            speed={hud.speed}
+            rpm={hud.rpm}
+            gear={hud.gear}
+            nitro={hud.nitro}
+            nitroOn={hud.nitroOn}
+            boost={hud.boost}
+          />
+          <MiniMap track={track} x={hud.mapX} z={hud.mapZ} heading={hud.mapH} nextGate={hud.gate} />
+          <QuickToolbar
+            styleName={style.name}
+            styleGlow={style.glow}
+            camName={CAM_LABELS[hud.camMode] ?? "Takip"}
+            muted={hud.muted}
+            onCycleStyle={() => actionsRef.current?.cycleStyle()}
+            onToggleMute={() => actionsRef.current?.toggleMute()}
+          />
+        </>
       )}
+
       {hud.bannerId > 0 && <HudBanner keyId={hud.bannerId} text={hud.bannerText} sub={hud.bannerSub || undefined} accent="#f97316" />}
       <HudEdge show={started && hud.edge} />
       {started && hud.idle && hud.lap === 0 && hud.chain === 0 && (
         <HudCenter
           className="top-[4.4rem] short:top-14 narrow:top-28"
-          text="Sarı ışıklı kapıları sırayla geç · virajdan önce Space'e dokun, A/D ile açıyı tut"
-          touchText="Sarı kapıları sırayla geç · virajdan önce el frenine dokun"
+          text="Drift yap, N2O doldur · Shift ile nitro bas · V ile renk/neon değiştir"
+          touchText="Drift yap, N2O doldur · Nitro düğmesiyle virajdan fırlayıp çık"
         />
       )}
       {started && hud.tip && !hud.idle && (
         <HudHint
-          text="Drift: 60+ km/h'de Space'e dokun ya da gazla direksiyonu kır · gazı bırak ya da karşı direksiyon ver, araç toparlar · R: son kapıya dön"
-          touchText="Drift: hızlıyken el freni + direksiyon · toparlamak için ters direksiyon"
+          text="Space: el freni · Shift: Nitro (driftle dolar) · C: 3 kamera · V: araç stili · M: ses · R: son kapı"
+          touchText="El freni + direksiyon: drift · Nitro: driftle dolar, viraj çıkışında bas"
         />
       )}
     </div>

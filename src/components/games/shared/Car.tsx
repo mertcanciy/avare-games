@@ -16,6 +16,15 @@ export interface CarHandle {
   tailMat: THREE.MeshStandardMaterial | null;
   /** Body group (for roll / pitch without moving wheels). Pivot at 0.5 m. */
   body: THREE.Group | null;
+  /** Paint material (for live colour switching). */
+  paintMat?: THREE.MeshPhysicalMaterial | null;
+  /** Underglow plane material + point light (for dynamic neon pulses). */
+  underglowMat?: THREE.MeshBasicMaterial | null;
+  underglowLight?: THREE.PointLight | null;
+  /** Twin exhaust flame group + materials (N2O jet / backfire pops). */
+  exhaustFlames?: THREE.Group | null;
+  flameOuterMat?: THREE.MeshBasicMaterial | null;
+  flameInnerMat?: THREE.MeshBasicMaterial | null;
 }
 
 const BODY_PIVOT = 0.5;
@@ -56,6 +65,35 @@ const Car = forwardRef<
   const wFR = useRef<THREE.Group>(null);
   const wRL = useRef<THREE.Group>(null);
   const wRR = useRef<THREE.Group>(null);
+  const underglowMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const underglowLightRef = useRef<THREE.PointLight>(null);
+  const exhaustFlamesRef = useRef<THREE.Group>(null);
+  const flameOuterMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#38bdf8",
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    []
+  );
+  const flameInnerMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#e0f2fe",
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    []
+  );
 
   const geo = useMemo(() => buildCar(type, 1), [type]);
   const mats = carMaterials();
@@ -85,6 +123,12 @@ const Car = forwardRef<
     frontAxle: [fl.current, fr.current],
     wheels: [wFL.current, wFR.current, wRL.current, wRR.current],
     tailMat: tail,
+    paintMat: paint,
+    underglowMat: underglowMatRef.current,
+    underglowLight: underglowLightRef.current,
+    exhaustFlames: exhaustFlamesRef.current,
+    flameOuterMat,
+    flameInnerMat,
   }));
 
   const matFor = (slot: Slot): THREE.Material => (slot === "paint" ? paint : slot === "tail" ? tail : mats[slot]);
@@ -143,18 +187,33 @@ const Car = forwardRef<
           )}
           {underglow && (
             <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[3.6, 6.4]} />
+              <planeGeometry args={[3.9, 6.8]} />
               <meshBasicMaterial
+                ref={underglowMatRef}
                 map={glowTex}
                 color={glow}
                 transparent
-                opacity={0.5}
+                opacity={0.58}
                 blending={THREE.AdditiveBlending}
                 depthWrite={false}
               />
             </mesh>
           )}
-          {underglow && <pointLight position={[0, 0.25, 0]} color={glow} intensity={6} distance={6} decay={1.6} />}
+          {underglow && <pointLight ref={underglowLightRef} position={[0, 0.25, 0]} color={glow} intensity={8} distance={7.5} decay={1.6} />}
+          {type === "sport" && (
+            <group ref={exhaustFlamesRef} visible={false}>
+              {[-0.54, 0.54].map((ex) => (
+                <group key={ex} position={[ex, 0.3, -frontZ - 0.04]}>
+                  <mesh position={[0, 0, -0.45]} rotation={[-Math.PI / 2, 0, 0]} material={flameOuterMat}>
+                    <coneGeometry args={[0.13, 0.9, 10, 1, true]} />
+                  </mesh>
+                  <mesh position={[0, 0, -0.28]} rotation={[-Math.PI / 2, 0, 0]} material={flameInnerMat}>
+                    <coneGeometry args={[0.07, 0.55, 8, 1, true]} />
+                  </mesh>
+                </group>
+              ))}
+            </group>
+          )}
         </group>
       </group>
 
