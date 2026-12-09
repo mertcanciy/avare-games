@@ -82,6 +82,7 @@ const SWING_COLLISION_RADIUS = 0.42;
 const AIR_CONTROL = 8;
 const CHAIN_RECOVERY_TIME = 0.4;
 const CHAIN_RELEASE_CLEARANCE_TIME = 0.2;
+const COLLISION_CELL_SIZE = 24;
 const CHAIN_RECOVERY_REACHES = [12, 0, -12];
 const CHAIN_RECOVERY_OFFSETS = [18, -18, 0, 32, -32];
 const CRAWL = 5.5;
@@ -490,7 +491,27 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       add(b.x + b.w / 2 - t / 2, b.z, t, b.d - t * 2, b.h, b.h + ph, true);
       add(b.x - b.w / 2 + t / 2, b.z, t, b.d - t * 2, b.h, b.h + ph, true);
     }
-    return { list, props, webFaces };
+    const grid = new Map<number, Map<number, Building[]>>();
+    for (const b of list) {
+      const margin = WALL_R + 0.3;
+      const minX = Math.floor((b.x - b.w / 2 - margin) / COLLISION_CELL_SIZE);
+      const maxX = Math.floor((b.x + b.w / 2 + margin) / COLLISION_CELL_SIZE);
+      const minZ = Math.floor((b.z - b.d / 2 - margin) / COLLISION_CELL_SIZE);
+      const maxZ = Math.floor((b.z + b.d / 2 + margin) / COLLISION_CELL_SIZE);
+      for (let x = minX; x <= maxX; x++) {
+        let column = grid.get(x);
+        if (!column) grid.set(x, (column = new Map()));
+        for (let z = minZ; z <= maxZ; z++) {
+          const cell = column.get(z);
+          if (cell) cell.push(b);
+          else column.set(z, [b]);
+        }
+      }
+    }
+    const empty: Building[] = [];
+    const near = (x: number, z: number) =>
+      grid.get(Math.floor(x / COLLISION_CELL_SIZE))?.get(Math.floor(z / COLLISION_CELL_SIZE)) ?? empty;
+    return { list, props, webFaces, near };
   }, [city]);
   const ringsRef = useRef<RingData[]>([]);
   useEffect(() => {
@@ -688,7 +709,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       _arcVel.x += ax * SUB;
       _arcVel.z += az * SUB;
       _arcPos.addScaledVector(_arcVel, SUB);
-      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) return true;
+      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.near(_arcPos.x, _arcPos.z), _arcPos.y + 0.05)) return true;
     }
     return false;
   };
@@ -740,7 +761,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         _arcVel.x += lateral * hz;
         _arcVel.z -= lateral * hx;
       }
-      if (aabbCollide(_arcPos.x, _arcPos.z, clearance, solids.list, _arcPos.y + 0.05)) return true;
+      if (aabbCollide(_arcPos.x, _arcPos.z, clearance, solids.near(_arcPos.x, _arcPos.z), _arcPos.y + 0.05)) return true;
       const past = (_arcPos.x - x) * hx + (_arcPos.z - z) * hz;
       const highRelease = t > 0.4 && _arcPos.y + COM_H > y - 1.5;
       const fwd = _arcVel.x * hx + _arcVel.z * hz;
@@ -1608,7 +1629,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         return;
       }
     } else {
-      const gy = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.list);
+      const gy = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.near(s.pos.x, s.pos.z));
       const grounded = !s.web && s.pos.y <= gy + 0.03 && s.vel.y <= 0.5;
       if (grounded) {
         // charging a jump: plant the feet
@@ -1774,7 +1795,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (s.vel.length() > MAX_SPEED) s.vel.setLength(MAX_SPEED);
 
     // walls (volumes spanning the hero's height): climb or bump
-    const col = aabbCollide(s.pos.x, s.pos.z, SWING_COLLISION_RADIUS, solids.list, s.pos.y + 0.05);
+    const col = aabbCollide(s.pos.x, s.pos.z, SWING_COLLISION_RADIUS, solids.near(s.pos.x, s.pos.z), s.pos.y + 0.05);
     if (col && solids.props.has(col.building) && col.building.h - s.pos.y < 1.7 && !s.web && s.vel.y <= 0.5) {
       // knee-high rooftop unit: hop up onto it
       _old.copy(s.pos);
@@ -1811,7 +1832,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       if (col.z !== 0) s.vel.z *= -0.05;
     }
     // ground / roofs
-    const g2 = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.list);
+    const g2 = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.near(s.pos.x, s.pos.z));
     if (s.pos.y < g2) {
       s.pos.y = g2;
       if (s.vel.y < 0) s.vel.y = 0;
