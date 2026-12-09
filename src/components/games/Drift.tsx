@@ -201,6 +201,7 @@ function DriftScene({
   }, [track]);
 
   // solid obstacles (blocks are handled analytically in collideBlocks)
+  const wallObstacles = useMemo(() => new BoxGrid(track.colliders), [track]);
   const obstacles = useMemo(() => {
     const out: Box[] = [...track.colliders];
     const box = (x: number, z: number, w: number, d: number) => out.push({ minX: x - w / 2, minZ: z - d / 2, maxX: x + w / 2, maxZ: z + d / 2 });
@@ -693,13 +694,13 @@ function DriftScene({
         s.fastDriftT = 0;
       }
 
-      // near-wall drift tap ("Duvar Sıyrığı")
+      // near-wall drift tap ("Duvar Sıyrığı": buildings + track barriers only)
       if (s.wallTapCd <= 0 && speed > 14) {
         const rx = rp.x - _fwd.x * AXLE;
         const rz = rp.z - _fwd.z * AXLE;
         _nearPush.x = _nearPush.z = _nearPush.depth = 0;
         collideBlocks(rx, rz, CAR_R + 1.55, _nearPush);
-        obstacles.collide(rx, rz, CAR_R + 1.55, _nearPush);
+        wallObstacles.collide(rx, rz, CAR_R + 1.55, _nearPush);
         if (_nearPush.depth > 0.1 && _nearPush.depth < 1.35) {
           s.wallTapCd = 2.6;
           s.chain += 250;
