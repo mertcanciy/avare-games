@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { RefObject } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
@@ -169,6 +169,15 @@ export default function Jet({
   const nozzleDisc = useMemo(() => new THREE.CircleGeometry(NOZZLE.r1 - 0.03, 24), []);
   const decalPlane = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
   const bulbGeo = useMemo(() => new THREE.SphereGeometry(0.06, 8, 6), []);
+
+  useEffect(() => () => {
+    for (const geometry of Object.values(geo)) geometry.dispose();
+    for (const geometry of Object.values(flameGeo)) geometry.dispose();
+    for (const material of Object.values(m)) material.dispose();
+    nozzleDisc.dispose();
+    decalPlane.dispose();
+    bulbGeo.dispose();
+  }, [geo, m, flameGeo, nozzleDisc, decalPlane, bulbGeo]);
 
   const flapL = useRef<THREE.Group>(null);
   const flapR = useRef<THREE.Group>(null);

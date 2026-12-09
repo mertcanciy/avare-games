@@ -1,0 +1,149 @@
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+import Link from "next/link";
+import { Crosshair, Gamepad2, Play } from "lucide-react";
+import { useLoginDialog } from "@/lib/store";
+import { PLANES, PLANE_IDS, PREVIEW_CAMERAS, type PlaneId, type PreviewCamera } from "./planes";
+
+const STAT_LABELS = ["Hız", "Manevra", "Denge"] as const;
+const TOOL_BUTTON = "cursor-pointer whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-slate-100 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300";
+
+export default function FlightMenu({
+  planeId,
+  previewCamera,
+  onPlane,
+  onCamera,
+  begin,
+  ready,
+  keyboardEnabled,
+  controls,
+  songToggle,
+}: {
+  planeId: PlaneId;
+  previewCamera: PreviewCamera;
+  onPlane: (id: PlaneId) => void;
+  onCamera: (camera: PreviewCamera) => void;
+  begin: () => void;
+  ready: boolean;
+  keyboardEnabled: boolean;
+  controls: ReactNode;
+  songToggle?: ReactNode;
+}) {
+  const planes = useRef<HTMLDivElement>(null);
+  const help = useRef<HTMLDetailsElement>(null);
+  const loginOpen = useLoginDialog((state) => state.open);
+
+  useEffect(() => {
+    if (!keyboardEnabled || loginOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.key === "Escape" && help.current?.open) {
+        help.current.open = false;
+        help.current.querySelector("summary")?.focus();
+        return;
+      }
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || help.current?.open) return;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select, [data-camera-choices]"))) return;
+      const amount = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (amount === 0) return;
+      event.preventDefault();
+      const next = PLANE_IDS[(PLANE_IDS.indexOf(planeId) + amount + PLANE_IDS.length) % PLANE_IDS.length];
+      onPlane(next);
+      if (planes.current?.contains(document.activeElement)) {
+        planes.current.querySelector<HTMLButtonElement>(`[data-plane="${next}"]`)?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keyboardEnabled, loginOpen, onPlane, planeId]);
+
+  return (
+    <section aria-label="Uçak seçimi" className="pointer-events-none absolute inset-0 z-30 text-white">
+      <div className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-slate-950/70 to-transparent" />
+      <div className="absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] mx-auto flex w-fit flex-wrap items-center justify-center gap-1.5 px-2 min-[800px]:inset-x-auto min-[800px]:right-[max(1rem,env(safe-area-inset-right))] min-[800px]:top-4 short:top-2.5 short:right-[max(0.65rem,env(safe-area-inset-right))] short:left-auto">
+        <div data-camera-choices className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/20 bg-slate-950/90 p-1 shadow-lg" role="group" aria-label="Kamera açıları">
+          <Crosshair aria-hidden className="mx-1 hidden size-3.5 text-sky-300 sm:block" />
+          {PREVIEW_CAMERAS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={previewCamera === id}
+              onClick={() => onCamera(id)}
+              className="min-h-8 cursor-pointer rounded-full px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300 aria-pressed:bg-sky-200 aria-pressed:text-slate-950 short:px-2"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <details ref={help} className="pointer-events-auto">
+          <summary className={`flex min-h-9 list-none items-center gap-1.5 bg-slate-950/90 [&::-webkit-details-marker]:hidden ${TOOL_BUTTON}`}>
+            <Gamepad2 aria-hidden className="size-4 text-sky-300" />
+            Kontroller
+          </summary>
+          <div className="absolute inset-x-2 top-full z-10 mt-2 max-h-[min(45dvh,26rem)] overflow-y-auto overscroll-contain rounded-xl border border-white/20 bg-paper p-4 text-ink shadow-xl min-[520px]:right-2 min-[520px]:left-auto min-[520px]:w-80">
+            {controls}
+            <Link href="/liderlik?oyun=f16" className="mt-3 inline-flex min-h-8 items-center text-sm font-semibold text-ink underline underline-offset-4">
+              Liderlik tablosu
+            </Link>
+          </div>
+        </details>
+        {songToggle && (
+          <div className="pointer-events-auto rounded-full border border-white/30 bg-paper px-3 text-ink shadow-lg">
+            {songToggle}
+          </div>
+        )}
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950 via-slate-950/75 to-transparent px-[max(0.65rem,env(safe-area-inset-left))] pt-12 pb-[max(0.75rem,env(safe-area-inset-bottom))] short:pt-7">
+        <div className="mx-auto flex max-w-5xl flex-col items-stretch gap-2 md:flex-row md:items-end short:flex-row short:items-end">
+          <div className="flex-1">
+            <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] font-bold tracking-widest text-sky-200 uppercase short:hidden">
+              <span>Uçak seç</span>
+              <span aria-hidden>← / →</span>
+            </div>
+            <div ref={planes} role="group" aria-label="Uçaklar" className="pointer-events-auto grid grid-cols-2 gap-1.5 min-[520px]:grid-cols-4 short:grid-cols-4">
+              {PLANE_IDS.map((id) => {
+                const { name, role, stats } = PLANES[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-plane={id}
+                    aria-pressed={planeId === id}
+                    onClick={() => onPlane(id)}
+                    className="min-w-0 cursor-pointer rounded-xl border border-white/20 bg-slate-950/90 p-2.5 text-left shadow-lg transition-colors hover:border-sky-300/60 focus-visible:outline-2 focus-visible:outline-sky-300 aria-pressed:border-sky-300 aria-pressed:bg-sky-950 short:p-1.5 sm:p-3"
+                  >
+                    <span className="block text-xs leading-tight font-bold text-white sm:text-sm">{name}</span>
+                    <span className="mt-0.5 block text-[10px] leading-tight text-sky-200">{role}</span>
+                    <span className="mt-2 grid gap-0.5 short:mt-1">
+                      {stats.map((value, i) => (
+                        <span key={STAT_LABELS[i]} aria-label={`${STAT_LABELS[i]}: ${value}/5`} className="flex items-center justify-between gap-1 text-[9px] leading-tight text-slate-300">
+                          <span aria-hidden>{STAT_LABELS[i]}</span>
+                          <span aria-hidden className="grid w-[45%] grid-cols-5 gap-0.5">
+                            {Array.from({ length: 5 }, (_, j) => (
+                              <span key={j} className={`h-[3px] rounded-full ${j < value ? "bg-sky-300" : "bg-white/15"}`} />
+                            ))}
+                          </span>
+                        </span>
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={begin}
+            className="pointer-events-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-200 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-wait disabled:opacity-60 short:px-2.5"
+          >
+            <Play aria-hidden className="size-4 fill-current" />
+            Uçuşa Başla
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

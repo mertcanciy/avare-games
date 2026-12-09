@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
@@ -11,6 +11,8 @@ import { BoardList, MyRank, refreshBoards } from "@/components/site/Leaderboard"
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { MUSIC } from "@/lib/music";
 import { GAME_COMPONENTS } from "@/components/games";
+import FlightMenu from "@/components/games/f16/FlightMenu";
+import { DEFAULT_PLANE, PLANE_STORAGE_KEY, isPlaneId, type PlaneId, type PreviewCamera } from "@/components/games/f16/planes";
 import TouchControls, { TOUCH_HELP } from "@/components/games/shared/TouchControls";
 import { useIsPortrait, useIsTouch } from "@/components/games/shared/useDevice";
 import { measureDisplayHz } from "@/components/games/shared/input";
@@ -24,6 +26,18 @@ function canFullscreen() {
   if (typeof document === "undefined" || !document.documentElement.requestFullscreen) return false;
   // installed app (manifest display: fullscreen) is already full screen: nothing to toggle
   return !window.matchMedia("(display-mode: fullscreen)").matches;
+}
+
+const defaultPlane = () => DEFAULT_PLANE;
+
+function storedPlane() {
+  try {
+    const id = localStorage.getItem(PLANE_STORAGE_KEY);
+    if (isPlaneId(id)) return id;
+  } catch {
+    // Selection still works when storage is blocked.
+  }
+  return DEFAULT_PLANE;
 }
 
 async function enterLandscapeFullscreen() {
@@ -46,6 +60,20 @@ export default function PlayShell({ game }: { game: GameInfo }) {
   // start sheet → playing ⇄ paused (touch: back gesture / app in background)
   const [phase, setPhase] = useState<"start" | "play" | "paused">("start");
   const started = phase === "play";
+  const f16 = game.slug === "f16";
+  const showFlightMenu = f16 && phase === "start";
+  const preferredPlane = useSyncExternalStore(noop, f16 ? storedPlane : defaultPlane, defaultPlane);
+  const [chosenPlane, setChosenPlane] = useState<PlaneId | null>(null);
+  const [previewCamera, setPreviewCamera] = useState<PreviewCamera>("orbit");
+  const planeId = chosenPlane ?? preferredPlane;
+  const choosePlane = useCallback((id: PlaneId) => {
+    setChosenPlane(id);
+    try {
+      localStorage.setItem(PLANE_STORAGE_KEY, id);
+    } catch {
+      // Selection still works when storage is blocked.
+    }
+  }, []);
   const [hzReady, setHzReady] = useState(false);
   // real-device testing: ?rec=1 records the touches (see touchRecorder.ts)
   const recording = useSyncExternalStore(noop, recordingRequested, () => false);
@@ -165,6 +193,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
   }, [touch, phase, game.slug]);
 
   const GameComponent = GAME_COMPONENTS[game.slug];
+  const FlightGame = GAME_COMPONENTS.f16;
 
   const begin = () => {
     // opened by link while signed out: sign in first (then Başlat again)
@@ -189,7 +218,9 @@ export default function PlayShell({ game }: { game: GameInfo }) {
 
   return (
     <main className="relative h-dvh w-full touch-none overflow-hidden overscroll-none bg-[#c9d4de] select-none">
-      {hydrated && hzReady && <GameComponent started={started} />}
+      {hydrated && hzReady && (f16 ? (
+        <FlightGame started={started} planeId={planeId} previewCamera={showFlightMenu ? previewCamera : undefined} />
+      ) : <GameComponent started={started} />)}
 
       {/* top-left: way back + where you are (compact on phones) */}
       <div className="absolute left-[max(1rem,env(safe-area-inset-left))] top-4 z-40 flex items-center gap-2 short:left-[max(0.75rem,env(safe-area-inset-left))] short:top-[max(0.625rem,env(safe-area-inset-top))] short:gap-1.5 narrow:gap-1.5">
@@ -249,8 +280,26 @@ export default function PlayShell({ game }: { game: GameInfo }) {
         </div>
       )}
 
+      {showFlightMenu && (
+        <FlightMenu
+          planeId={planeId}
+          previewCamera={previewCamera}
+          onPlane={choosePlane}
+          onCamera={setPreviewCamera}
+          begin={begin}
+          ready={hydrated && hzReady}
+          keyboardEnabled={!touch || !portrait || portraitOk}
+          songToggle={hydrated && !touch ? <SongToggle /> : undefined}
+          controls={touch ? (
+            <ul className="grid list-disc gap-1.5 pl-4 text-sm">
+              {TOUCH_HELP.f16.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          ) : <ControlsList game={game} />}
+        />
+      )}
+
       {/* start / pause sheet (landscape phones: two columns so it fits without scrolling) */}
-      {!started && (
+      {!started && !showFlightMenu && (
         <div
           className={`absolute inset-0 z-30 flex items-end overflow-y-auto sm:items-center sm:items-center-safe short:items-center short:items-center-safe ${
             // phones: no live blur over the canvas (costly there, and the quality check already runs behind this sheet)
