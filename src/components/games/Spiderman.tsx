@@ -40,9 +40,9 @@ const SUB = 1 / 120;
 const MAX_SPEED = 52;
 /** swing cruise speed (≈ 130 km/h): pumping fades out towards it, extra drag above it */
 const SWING_CRUISE = 36;
-const SWING_DRAG_START = 27;
+const SWING_DRAG_START = 26;
 /** pump: tangential push at the bottom of the arc while the player pushes forward (m/s²) */
-const PUMP = 9;
+const PUMP = 12;
 /** rope reel-in rate towards the safe length (m/s) */
 const REEL = 9;
 /** the hop off the ground into the first swing */
@@ -780,7 +780,6 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, heading: number, clearance: number): boolean => {
     const s = st.current;
     _origin.copy(s.pos).setY(s.pos.y + COM_H);
-    const hv = Math.hypot(s.vel.x, s.vel.z);
     // touch: lean the search towards where the stick points
     const turn = touch ? touchTurn(s.inX) : 0;
     const hx = -Math.sin(heading);
@@ -790,7 +789,6 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     _right.set(-hz, 0, hx);
     const turning = Math.abs(turn) > 0.12;
     const prefer = turning ? Math.sign(turn) : s.lastHand === 1 ? -1 : 1;
-    const sideWeight = turning ? 22 : 26;
     // Don't choose an anchor that pulls farther into a nearby street wall.
     const rightClear = raycastBuildings(_origin, _right, 12, city.buildings)?.dist ?? 12;
     const leftClear = raycastBuildings(_origin, _tmp.copy(_right).negate(), 12, city.buildings)?.dist ?? 12;
@@ -830,15 +828,15 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         // did not earn, and until it is done the arc dips to the street)
         const reelNeeded = Math.max(0, ropeLen - (ay - 6 - COM_H) - 3);
         const score =
-          ahead * 22 +
+          ahead * 42 +
           Math.min(rise, s.onGround ? 24 : 42) * 0.45 -
           Math.abs(horiz - targetReach) * (s.onGround ? 1.5 : 0.75) -
           Math.max(0, ropeLen - 70) * 0.8 -
-          Math.abs(Math.abs(side) - 0.4) * 12 -
+          Math.abs(side) * 34 -
           (12 - sideClear) * 2.5 -
           headOn * 14 -
           reelNeeded * 1.4 +
-          (hv > 8 || turning ? side * prefer * sideWeight : side * prefer * 2);
+          side * prefer * (turning ? 22 : 3);
         if (score > bestScore && !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance)) {
           bestScore = score;
           _best.set(hit.point.x, ay, hit.point.z);
@@ -846,18 +844,17 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         }
       }
     }
-    if (bestScore > -Infinity) {
+    if (bestScore > -Infinity && (s.onGround || !canUseSkyAnchor)) {
       out.copy(_best);
       return true;
     }
-    // no building in reach (open sky / high above roofs): forgiving sky anchor
+    // A forward sky anchor keeps airborne swings in the street corridor.
     if (!canUseSkyAnchor) return false;
-    normal.set(0, 0, 0);
     const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
-    const skyReach = s.onGround ? 16 : 24;
+    const skyReach = s.onGround ? 16 : 31;
     const lim = city.bounds.max - 25;
-    const sideReach = s.onGround ? 5 : 8;
-    const skyRise = s.onGround ? 24 : 32;
+    const sideReach = s.onGround ? 5 : 1.5;
+    const skyRise = s.onGround ? 24 : 27;
     const rises = [skyRise, skyRise + 16, skyRise + 32, skyRise + 48];
     for (const reach of [skyReach, skyReach * 0.55]) for (const rise of rises) for (const side of [skySide, -skySide]) {
       out.copy(_origin).addScaledVector(_right, side * sideReach);
@@ -865,7 +862,14 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       out.x = THREE.MathUtils.clamp(out.x + hx * reach, -lim, lim);
       out.y += rise;
       out.z = THREE.MathUtils.clamp(out.z + hz * reach, -lim, lim);
-      if (!swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance)) return true;
+      if (!swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance)) {
+        normal.set(0, 0, 0);
+        return true;
+      }
+    }
+    if (bestScore > -Infinity) {
+      out.copy(_best);
+      return true;
     }
     return false;
   };
@@ -878,9 +882,14 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     let heading = s.camYaw;
     if (hv > 6) {
       const diff = Math.atan2(-s.vel.x, -s.vel.z) - heading;
-      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.65 : 0.85);
+      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
     }
-    if (touch) heading -= touchTurn(s.inX) * TOUCH.anchorLean;
+    const turn = touch ? touchTurn(s.inX) : s.inX;
+    if (touch) heading -= turn * TOUCH.anchorLean;
+    if (!looking && turn === 0) {
+      const lane = Math.round(heading / (Math.PI / 2)) * Math.PI / 2;
+      if (Math.abs(heading - lane) < 0.35) heading = lane;
+    }
     const anchor = new THREE.Vector3();
     if (!findAnchor(anchor, _anchorN, heading, SWING_COLLISION_RADIUS)) return;
     _com.copy(s.pos).setY(s.pos.y + COM_H);
@@ -1685,7 +1694,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       s.pos.z += col.z;
       const zipNear = s.zip && s.zip.target.distanceTo(s.pos) < 4;
       const tall = b.h - s.pos.y > 2.2;
-      const wantClimb = s.onGround ? into > 0.55 : vIn > 2.5 || into > 0.55;
+      const wantClimb = into > 0.55 && (s.onGround || sprint || vIn > 2.5);
       if (!zipNear && tall && s.wallCool <= 0 && wantClimb) {
         if (s.pos.y + COM_H > b.h - 0.4 && !s.onGround) {
           // caught the ledge: straight over the top
