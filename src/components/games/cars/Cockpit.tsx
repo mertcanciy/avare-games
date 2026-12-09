@@ -238,6 +238,7 @@ export default function Cockpit({
   const needleS = useRef<THREE.Group>(null);
   const needleR = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
+  const instrumentLight = useRef<THREE.PointLight>(null);
   const mirrorFrame = useRef(0);
   const avgDt = useRef(1 / 60);
 
@@ -359,7 +360,9 @@ export default function Cockpit({
   }, []);
 
   useFrame(() => {
-    if (root.current && visibleRef) root.current.visible = visible && visibleRef.current;
+    const showBody = visible && (visibleRef?.current ?? true);
+    if (body.current) body.current.visible = showBody;
+    if (instrumentLight.current) instrumentLight.current.intensity = showBody ? 0.5 : 0;
     if (wheel.current) wheel.current.rotation.z = -(steerRef.current ?? 0) * 1.6;
     const sp = THREE.MathUtils.clamp((speedRef.current ?? 0) / maxSpeedKmh, 0, 1);
     const rpm = THREE.MathUtils.clamp((rpmRef.current ?? 0) / 8, 0, 1);
@@ -374,7 +377,7 @@ export default function Cockpit({
   // the post-processing composer (priority 1) draws the main view
   useFrame(({ gl, scene, camera: cam }, dt) => {
     const b = body.current;
-    if (!mirror || !root.current?.visible || !b) return;
+    if (!mirror || !b?.visible) return;
     // refresh the mirror every other frame on a struggling GPU, and on
     // high-refresh displays (> ~90 Hz; half rate is plenty for a 5 cm mirror
     // and each refresh is a whole second scene render). The refresh rate comes
@@ -406,10 +409,10 @@ export default function Cockpit({
 
   // car group: rotate so car +Z points along camera -Z, eye at the origin
   return (
-    <group ref={root} visible={visible}>
+    <group ref={root}>
       <group rotation={[0, Math.PI, 0]} position={[EYE.x, -EYE.y, EYE.z]}>
         {/* everything but the light, so hiding it for the mirror pass keeps the light count stable */}
-        <group ref={body}>
+        <group ref={body} visible={visible}>
           {/* exterior shell: hood, fenders, mirrors */}
           <mesh geometry={shell} material={paint} />
           {car.body.trim && <mesh geometry={car.body.trim} material={mats.trim} />}
@@ -505,7 +508,7 @@ export default function Cockpit({
 
         </group>
         {/* soft instrument glow on the driver side */}
-        <pointLight position={[0.2, 1.05, -0.2]} color="#dfe6ff" intensity={0.5} distance={1.6} decay={2} />
+        <pointLight ref={instrumentLight} position={[0.2, 1.05, -0.2]} color="#dfe6ff" intensity={visible ? 0.5 : 0} distance={1.6} decay={2} />
       </group>
     </group>
   );
