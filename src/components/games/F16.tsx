@@ -30,7 +30,8 @@ const RING_COUNT = 22;
 const RING_R = 10;
 const CRASH_RESET = 3.2;
 const RETURN_MARGIN = 260;
-const RETURN_WARNING_CLEARANCE = 30;
+const RETURN_BUFFER = 25;
+const RETURN_TURN_RATE = 0.65;
 const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
 const SHOWCASE_HEADING = 0.48;
 const SHOWCASE_VIEWS: Record<PreviewCamera, { angle: number; elevation: number; distance: number }> = {
@@ -272,7 +273,6 @@ function F16Scene({
   const photo = useMemo(() => readPhoto(), []);
   const city = useMemo(() => createFlightCity(), []);
   const returnBoundary = city.half + RETURN_MARGIN;
-  const distanceToEdge = (pos: THREE.Vector3) => returnBoundary - Math.max(Math.abs(pos.x), Math.abs(pos.z));
   const route = useMemo(() => makeRingRoute(), []);
   const ringsRef = useRef<RingData[]>(route.rings);
 
@@ -342,7 +342,7 @@ function F16Scene({
     bannerT: 0,
     acc: 0,
     hudT: 0,
-    returnWarning: false,
+    edgeReturn: 0,
     hudCanvasT: 0,
     camInit: false,
     shake: 0,
@@ -403,6 +403,7 @@ function F16Scene({
     for (const ring of ringsRef.current) ring.collected = false;
     s.camInit = false;
     s.barrelT = 0;
+    s.edgeReturn = 0;
     s.aim.set(0, 0, 1).applyQuaternion(startQ);
     clearTrails();
   };
@@ -495,7 +496,7 @@ function F16Scene({
     if (started && !photo) {
       if (edge(k, "KeyC")) s.cockpit = !s.cockpit;
       if (edge(k, "KeyR")) reset();
-      if (edge(k, "Space") && !s.crashed && s.barrelT <= 0) {
+      if (edge(k, "Space") && !s.crashed && !s.edgeReturn && s.barrelT <= 0) {
         s.barrelT = 1.0;
         s.barrelDir = s.stickX < 0 ? -1 : 1;
       }
@@ -515,7 +516,10 @@ function F16Scene({
       s.lastLookPitch = lookPitch.current;
       s.locked = lockedRef.current;
       _fwd.set(0, 0, 1).applyQuaternion(s.q);
-      if (touch && !photo) {
+      if (s.edgeReturn && !s.crashed) {
+        // Consume mouse deltas during the turn without queuing them for handback.
+        s.rudder = 0;
+      } else if (touch && !photo) {
         // on-screen stick flies the jet directly (see TOUCH_FLY in step); no aim point
         s.aim.copy(_fwd);
       } else if (s.locked && !s.crashed && !s.keyboardFlying) {
@@ -744,11 +748,8 @@ function F16Scene({
     }
 
     const warning = warningRef.current;
-    const clearance = distanceToEdge(s.pos);
-    s.returnWarning = started && !photo && !s.crashed &&
-      clearance < (s.returnWarning ? RETURN_WARNING_CLEARANCE : 0);
     if (warning) {
-      const visibility = s.returnWarning ? "visible" : "hidden";
+      const visibility = started && !photo && !s.crashed && s.edgeReturn ? "visible" : "hidden";
       if (warning.style.visibility !== visibility) warning.style.visibility = visibility;
     }
 
@@ -789,16 +790,69 @@ function F16Scene({
         if (k.has("KeyS")) stt.throttle = Math.max(0, stt.throttle - 0.55 * h);
       }
       const abNow = (k.has("ShiftLeft") || k.has("ShiftRight") || virtualThrottle.ab) && stt.throttle > 0.5;
+      const targetSpeed = (32 + stt.throttle * 108) * (abNow ? 1.45 : 1);
+      const authority = THREE.MathUtils.clamp(stt.speed / 70, 0.3, 1.1);
 
-      // stick: arrow keys fly directly; otherwise the mouse-aim autopilot does
+      // Only look for a return within reach of the edge on the upcoming turn.
+      const turnSpeed = Math.max(stt.speed, (stt.speed + targetSpeed) / 2);
+      const turnRadius = turnSpeed / RETURN_TURN_RATE;
+      const rollIn = turnSpeed * 0.6;
+      const { x, z } = stt.pos;
+      const clearX = returnBoundary - Math.abs(x);
+      const clearZ = returnBoundary - Math.abs(z);
+      let headingError = 0;
+      if (stt.edgeReturn || Math.min(clearX, clearZ) < 2 * turnRadius + rollIn + RETURN_BUFFER) {
+        _fwd.set(0, 0, 1).applyQuaternion(stt.q);
+        const heading = Math.atan2(_fwd.x, _fwd.z);
+        const target = Math.atan2(-x, -z);
+        headingError = Math.atan2(Math.sin(target - heading), Math.cos(target - heading));
+        if (!stt.edgeReturn) {
+          const turn = Math.sign(headingError);
+          const outX = Math.sin(heading) * Math.sign(x);
+          const outZ = Math.cos(heading) * Math.sign(z);
+          // Room for roll-in plus the outward excursion of the arc to tangency,
+          // using both faces of the square so a fast corner approach starts sooner.
+          if ((outX > 0 && clearX < RETURN_BUFFER + rollIn * outX + turnRadius * (1 + turn * Math.cos(heading) * Math.sign(x))) ||
+              (outZ > 0 && clearZ < RETURN_BUFFER + rollIn * outZ + turnRadius * (1 - turn * Math.sin(heading) * Math.sign(z)))) {
+            stt.edgeReturn = turn;
+            stt.barrelT = 0;
+          }
+        }
+      }
+
+      // Stick: manual controls and mouse aim yield to the return controller.
       let sx = 0;
       let sy = 0;
       if (k.has("ArrowLeft")) sx -= 1;
       if (k.has("ArrowRight")) sx += 1;
       if (k.has("ArrowUp")) sy += 1;
       if (k.has("ArrowDown")) sy -= 1;
-      stt.keyboardFlying = sx !== 0 || sy !== 0;
-      if (touch && !stt.keyboardFlying) {
+      const returning = stt.edgeReturn !== 0;
+      stt.keyboardFlying = !returning && (sx !== 0 || sy !== 0);
+      if (returning) {
+        _up.set(0, 1, 0).applyQuaternion(stt.q);
+        _right.set(-1, 0, 0).applyQuaternion(stt.q);
+        const bank = Math.atan2(-_right.y, _up.y);
+        const pitch = Math.asin(THREE.MathUtils.clamp(_fwd.y, -1, 1));
+        const turnError = Math.abs(headingError) > 2.6 ? stt.edgeReturn * Math.abs(headingError) : headingError;
+        const maxBank = 0.73 * Math.min(1, stt.speed / 65);
+        const bankTarget = THREE.MathUtils.clamp(-turnError * 1.2, -maxBank, maxBank);
+        const bankError = THREE.MathUtils.euclideanModulo(bankTarget - bank + Math.PI, 2 * Math.PI) - Math.PI;
+        sx = bankError * 2.1;
+        stt.yawAuto = THREE.MathUtils.clamp(-turnError * 1.4, -0.75, 0.75);
+        const turnPitch = (0.55 * stt.yawAuto + 0.85 * Math.sin(bank) * Math.max(0, _up.y)) *
+          Math.tan(THREE.MathUtils.clamp(bank, -maxBank, maxBank));
+        const stallPitch = Math.max(0, 1 - stt.speed / 38) * 1.3;
+        sy = -pitch * 2.1 + (turnPitch + stallPitch) / (1.25 * authority);
+        stt.lastBank = bank;
+        stt.lastPitch = pitch;
+        stt.aim.lerp(_fwd, 1 - Math.exp(-5 * h)).normalize();
+        if (Math.abs(headingError) < 0.1 && Math.abs(bank) < 0.12 && stt.aim.dot(_fwd) > 0.997) {
+          stt.edgeReturn = 0;
+          stt.lastRollErr = 0;
+          stt.lastPitchErr = 0;
+        }
+      } else if (touch && !stt.keyboardFlying) {
         // on-screen stick: hold a bank angle and a climb angle (TOUCH_FLY)
         _fwd.set(0, 0, 1).applyQuaternion(stt.q);
         _up.set(0, 1, 0).applyQuaternion(stt.q);
@@ -867,10 +921,10 @@ function F16Scene({
       sy = THREE.MathUtils.clamp(sy, -1, 1);
       stt.stickX += (sx - stt.stickX) * Math.min(1, 9 * h);
       stt.stickY += (sy - stt.stickY) * Math.min(1, 9 * h);
-      const yawIn = THREE.MathUtils.clamp((k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0) + stt.yawAuto, -1, 1);
+      const rudderInput = returning ? 0 : (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+      const yawIn = THREE.MathUtils.clamp(rudderInput + stt.yawAuto, -1, 1);
       stt.yawIn += (yawIn - stt.yawIn) * Math.min(1, 8 * h);
 
-      const authority = THREE.MathUtils.clamp(stt.speed / 70, 0.3, 1.1);
       let rollRight = stt.stickX * 3.3 * authority;
       let pitchUp = stt.stickY * 1.25 * authority;
       let yawRight = stt.yawIn * 0.55;
@@ -902,7 +956,6 @@ function F16Scene({
       stt.g += (THREE.MathUtils.clamp(gRaw, -3, 9.9) - stt.g) * Math.min(1, 10 * h);
 
       // speed: thrust vs drag, gravity along the flight path, bleed in hard turns
-      const targetSpeed = (32 + stt.throttle * 108) * (abNow ? 1.45 : 1);
       stt.speed += (targetSpeed - stt.speed) * Math.min(1, (abNow ? 0.9 : 0.45) * h);
       _fwd.set(0, 0, 1).applyQuaternion(stt.q);
       stt.speed -= 9.8 * _fwd.y * 0.6 * h;
@@ -911,14 +964,9 @@ function F16Scene({
 
       stt.pos.addScaledVector(_fwd, stt.speed * h);
 
-      // soft world bounds: turn back toward the city
-      if (distanceToEdge(stt.pos) < 0) {
-        _v.set(-stt.pos.x, 0, -stt.pos.z).normalize();
-        const cross = _fwd.z * _v.x - _fwd.x * _v.z;
-        stt.q.premultiply(_dq.setFromAxisAngle(WORLD_UP, (cross > 0 ? 1 : -1) * 1.0 * h)).normalize();
-        stt.pos.x = THREE.MathUtils.clamp(stt.pos.x, -returnBoundary - 5, returnBoundary + 5);
-        stt.pos.z = THREE.MathUtils.clamp(stt.pos.z, -returnBoundary - 5, returnBoundary + 5);
-      }
+      // Safety limit; the return controller steers before the jet reaches it.
+      stt.pos.x = THREE.MathUtils.clamp(stt.pos.x, -returnBoundary - 5, returnBoundary + 5);
+      stt.pos.z = THREE.MathUtils.clamp(stt.pos.z, -returnBoundary - 5, returnBoundary + 5);
       if (stt.pos.y > 600) {
         stt.pos.y = 600;
         stt.q.multiply(_dq.setFromAxisAngle(_v.set(1, 0, 0), 0.5 * h)).normalize();
@@ -1091,7 +1139,7 @@ export default function F16({ started, planeId = DEFAULT_PLANE, previewCamera }:
         {!touch && <HudBar label="Gaz" value={hud.throttle} accent="#f97316" />}
       </HudStack>}
       {showHud && hud.bannerId > 0 && <HudBanner keyId={hud.bannerId} text={hud.bannerText} accent="#0ea5e9" />}
-      {started && !photoMode && <HudEdge show={false} visibilityRef={warningRef} text="Şehrin dışındasın, uçak geri dönüyor." />}
+      {started && !photoMode && <HudEdge show={false} visibilityRef={warningRef} text="Şehrin sınırı, uçak geri dönüyor." />}
       {showHud && hud.crashed && !photoMode && (
         <HudModal
           title="Çakıldın!"
