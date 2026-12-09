@@ -295,7 +295,8 @@ function DriftScene({
     edge: false,
   });
 
-  // audio lifecycle
+  // audio lifecycle (silence immediately whenever paused / portrait-locked / not started)
+  const frameloop = useSceneFrameloop();
   useEffect(() => {
     const a = new DriftAudio();
     audioRef.current = a;
@@ -306,8 +307,20 @@ function DriftScene({
   }, []);
 
   useEffect(() => {
-    if (started) audioRef.current?.warm();
-  }, [started]);
+    if (started && frameloop !== "never") {
+      audioRef.current?.warm();
+    } else {
+      audioRef.current?.update({
+        rpm: 900,
+        throttle: false,
+        boost: 0,
+        tireSlip: 0,
+        speed: 0,
+        nitro: false,
+        active: false,
+      });
+    }
+  }, [started, frameloop]);
 
   const banner = useCallback((text: string, sub = "") => {
     const s = st.current;
