@@ -48,7 +48,11 @@ export const api = {
   handoffTake: (nonce: string) =>
     call<{ player: Player; token: string } | { pending: true }>(`/api/auth/handoff?n=${encodeURIComponent(nonce)}`),
   me: () => call<{ player: Player }>("/api/me"),
-  board: (board: Board, limit: number) => call<BoardResponse>(`/api/leaderboard?game=${board}&limit=${limit}`),
+  board: (board: Board, limit: number, stage = false) =>
+    call<BoardResponse>(
+      `/api/leaderboard?game=${board}&limit=${limit}${stage ? "&sahne=1" : ""}`,
+      stage ? { cache: "no-store" } : undefined,
+    ),
 };
 
 /** Stores a signed-in player on this device. */

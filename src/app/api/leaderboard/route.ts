@@ -5,6 +5,7 @@ import { bearer, playerIdFromToken } from "@/lib/server/players";
 /** Top N of a board (game or "all") + the caller's own rank when signed in. */
 export async function GET(req: Request) {
   const url = new URL(req.url);
+  const stage = url.searchParams.get("sahne") === "1";
   const g = url.searchParams.get("game") ?? "all";
   const board: Board | null = g === "all" || isGameSlug(g) ? g : null;
   if (!board) return Response.json({ error: "bad game" }, { status: 400 });
@@ -40,7 +41,7 @@ export async function GET(req: Request) {
   }
 
   return Response.json(out, {
-    headers: { "Cache-Control": me ? "private, no-store" : "public, s-maxage=10, stale-while-revalidate=30" },
+    headers: { "Cache-Control": me || stage ? "private, no-store" : "public, s-maxage=10, stale-while-revalidate=30" },
   });
 }
 
