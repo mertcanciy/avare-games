@@ -5,14 +5,17 @@ import Link from "next/link";
 import { Crosshair, Gamepad2, Play } from "lucide-react";
 import { useLoginDialog, useMusicStore } from "@/lib/store";
 import { PLANES, PLANE_IDS, PREVIEW_CAMERAS, type PlaneId, type PreviewCamera } from "./planes";
+import { FLIGHT_ROUTES, type RouteId } from "./routes";
 
 const STAT_LABELS = ["Hız", "Manevra", "Denge"] as const;
 const TOOL_BUTTON = "cursor-pointer whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-slate-100 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300";
 
 export default function FlightMenu({
   planeId,
+  routeId,
   previewCamera,
   onPlane,
+  onRoute,
   onCamera,
   begin,
   ready,
@@ -21,8 +24,10 @@ export default function FlightMenu({
   songToggle,
 }: {
   planeId: PlaneId;
+  routeId: RouteId;
   previewCamera: PreviewCamera;
   onPlane: (id: PlaneId) => void;
+  onRoute: (id: RouteId) => void;
   onCamera: (camera: PreviewCamera) => void;
   begin: () => void;
   ready: boolean;
@@ -46,7 +51,7 @@ export default function FlightMenu({
         return;
       }
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || help.current?.open) return;
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select, [data-camera-choices]"))) return;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select, [data-camera-choices], [data-route-choices]"))) return;
       const amount = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       if (amount === 0) return;
       event.preventDefault();
@@ -61,7 +66,7 @@ export default function FlightMenu({
   }, [keyboardEnabled, loginOpen, onPlane, planeId]);
 
   return (
-    <section aria-label="Uçak seçimi" className="pointer-events-none absolute inset-0 z-30 text-white">
+    <section aria-label="Uçak ve rota seçimi" className="pointer-events-none absolute inset-0 z-30 text-white">
       <div className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-slate-950/70 to-transparent" />
       <div className="hud-avoid-song flight-menu-toolbar absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] px-2 min-[800px]:top-4 short:top-2.5">
         <div className="flight-menu-tools relative mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 min-[800px]:mr-2 short:mr-0">
@@ -102,6 +107,22 @@ export default function FlightMenu({
       <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950 via-slate-950/75 to-transparent px-[max(0.65rem,env(safe-area-inset-left))] pt-12 short:pt-7 ${avoidSongDock ? "pb-20 min-[1050px]:pr-64 min-[1050px]:pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}>
         <div className="mx-auto flex max-w-5xl flex-col items-stretch gap-2 md:flex-row md:items-end short:flex-row short:items-end">
           <div className="flex-1">
+            <p className="mb-1 px-1 text-[10px] font-bold tracking-widest text-sky-200 uppercase short:hidden">Rota seç</p>
+            <div data-route-choices role="group" aria-label="Rotalar" className="pointer-events-auto mb-2 grid grid-cols-3 gap-1.5">
+              {FLIGHT_ROUTES.map((route) => (
+                <button
+                  key={route.id}
+                  type="button"
+                  aria-pressed={routeId === route.id}
+                  onClick={() => onRoute(route.id)}
+                  className="min-w-0 cursor-pointer rounded-lg border border-white/20 bg-slate-950/90 px-2 py-1.5 text-left shadow-lg hover:border-sky-300/60 focus-visible:outline-2 focus-visible:outline-sky-300 aria-pressed:border-sky-300 aria-pressed:bg-sky-950 sm:px-3"
+                >
+                  <span className="block text-xs leading-tight font-bold">{route.name}</span>
+                  <span className="mt-0.5 hidden text-[10px] leading-tight text-sky-200 sm:block short:hidden">{route.description}</span>
+                  <span className="mt-0.5 block text-[10px] leading-tight text-slate-300 short:hidden">{route.gates.length} halka</span>
+                </button>
+              ))}
+            </div>
             <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] font-bold tracking-widest text-sky-200 uppercase short:hidden">
               <span>Uçak seç</span>
               <span aria-hidden>← / →</span>

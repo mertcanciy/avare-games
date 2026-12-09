@@ -61,8 +61,8 @@ export const GAMES: GameInfo[] = [
     title: "F-16",
     subtitle: "Gün batımında çatıların üstünden alçak uçuş",
     description:
-      "Binaların arasından süzül, afterburner'ı aç, takla at. Gökyüzündeki halkaların içinden geçerek puan topla. Gökdelenler affetmez.",
-    goal: "Halkalardan geç, alçaktan uçtukça puan katlanır. Binaya çarparsan baştan.",
+      "Binaların arasından ve kanal köprülerinin altından süzül. Süreli rotalarda altın, gümüş ve bronz madalya hedeflerini yakala.",
+    goal: "Halkalardan sırayla geç, kombo çarpanını büyüt. Madalya için tüm halkaları süre dolmadan geç.",
     controls: [
       { keys: ["Fare"], label: "nişan al, uçak oraya döner (önce ekrana tıkla)" },
       { keys: ["↑", "↓", "←", "→"], label: "doğrudan kumanda" },

@@ -1,0 +1,96 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { CatmullRomCurve3, Vector3 } from "three";
+import { createFlightCity } from "../src/components/games/f16/city";
+import { advanceRoute, FLIGHT_ROUTES, newRouteRun, routeMedal, type Gate } from "../src/components/games/f16/routes";
+
+const city = createFlightCity();
+const [canyon, canal] = FLIGHT_ROUTES;
+
+function pass(gate: Gate, offset = 0) {
+  const { x, y, z, nx, nz } = gate;
+  return [{ x: x - nx * 4, y: y + offset, z: z - nz * 4 }, { x: x + nx * 4, y: y + offset, z: z + nz * 4 }] as const;
+}
+
+test("swept ordered gates score once, cap the combo and stop at the route length", () => {
+  const run = newRouteRun();
+  const [from, to] = pass(canal.gates[0]);
+  assert.equal(advanceRoute(canal, run, to, from, 1), 0, "backwards crossing");
+  canal.gates.forEach((gate, index) => {
+    assert.equal(advanceRoute(canal, run, ...pass(gate), 1), Math.min(index + 1, 10) * 100);
+    assert.equal(advanceRoute(canal, run, ...pass(gate), 0), 0);
+  });
+  assert.equal(run.hits, canal.gates.length);
+  assert.equal(run.combo, 10);
+  assert.equal(run.elapsed, canal.gates.length + 0.5);
+  assert.equal(routeMedal(canal, run), "altın");
+});
+
+test("outside crossings and skipped gates break the chain", () => {
+  const run = newRouteRun();
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[0]), 1), 100);
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[1]), 1), 200);
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[2], 20), 1), 0);
+  assert.equal(run.combo, 0);
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[3]), 1), 100);
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[4]), 1), 200);
+  assert.equal(advanceRoute(canyon, run, ...pass(canyon.gates[8]), 1), 100);
+  assert.equal(run.hits, 5);
+  assert.equal(run.bestCombo, 2);
+  assert.equal(run.finished, true);
+  assert.equal(routeMedal(canyon, run), null);
+});
+
+test("only a clean finish within the medal targets awards a medal", () => {
+  const run = { ...newRouteRun(), finished: true, hits: canyon.gates.length };
+  const [gold, silver, bronze] = canyon.targets;
+  assert.equal(routeMedal(canyon, { ...run, elapsed: gold }), "altın");
+  assert.equal(routeMedal(canyon, { ...run, elapsed: gold + 0.001 }), "gümüş");
+  assert.equal(routeMedal(canyon, { ...run, elapsed: silver + 0.001 }), "bronz");
+  assert.equal(routeMedal(canyon, { ...run, elapsed: bronze + 0.001 }), null);
+});
+
+const buildings = city.chunks.flatMap((chunk) => chunk.buildings);
+function checkClear(p: Vector3, radius: number, name: string) {
+  const label = `${name} at ${p.toArray().map((axis) => axis.toFixed(1)).join(", ")}`;
+  assert.ok(p.y > radius && Math.abs(p.x) <= city.half && Math.abs(p.z) <= city.half, label);
+  assert.equal(city.hitsBridge(p.x, p.y, p.z, radius), false, `bridge collision: ${label}`);
+  for (const b of buildings) {
+    const dx = Math.max(0, Math.abs(p.x - b.x) - b.w / 2);
+    const dy = Math.max(0, b.y0 - p.y, p.y - b.h);
+    const dz = Math.max(0, Math.abs(p.z - b.z) - b.d / 2);
+    assert.ok(dx * dx + dy * dy + dz * dz > radius * radius, `building collision: ${label}`);
+  }
+}
+
+for (const route of FLIGHT_ROUTES) {
+  test(`${route.name}: visible rings and sampled flight line clear the city and bridges`, () => {
+    const path = new CatmullRomCurve3([route.spawn, ...route.gates.map(({ x, y, z }) => new Vector3(x, y, z))]);
+    for (const gate of route.gates) {
+      for (let i = 0; i < 48; i++) {
+        const a = i * Math.PI / 24;
+        const side = Math.cos(a) * gate.radius * 1.12;
+        const y = gate.y + Math.sin(a) * gate.radius * 1.12;
+        checkClear(new Vector3(gate.x + gate.nz * side, y, gate.z - gate.nx * side), 0.5, route.name);
+      }
+    }
+    const steps = 480;
+    let lastPoint = path.getPoint(0);
+    let lastTangent = path.getTangent(0);
+    for (let i = 1; i <= steps; i++) {
+      const point = path.getPoint(i / steps);
+      const tangent = path.getTangent(i / steps);
+      checkClear(point, 7, route.name);
+      const turn = tangent.angleTo(lastTangent);
+      assert.ok(point.distanceTo(lastPoint) >= turn * 220, `turn radius: ${route.name} at t=${i / steps}`);
+      lastPoint = point;
+      lastTangent = tangent;
+    }
+  });
+}
+
+test("the canal gates fly below three solid bridge decks", () => {
+  const under = canal.gates.filter((gate) => city.bridges.some((bridge) =>
+    gate.x === bridge.x && gate.z === bridge.z && city.hitsBridge(gate.x, gate.y + 16, gate.z, 0)));
+  assert.equal(under.length, 3);
+});
