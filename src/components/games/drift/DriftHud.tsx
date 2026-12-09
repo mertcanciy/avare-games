@@ -331,7 +331,7 @@ export function QuickToolbar({
   const touch = useIsTouch();
   if (touch) return null;
   return (
-    <div className="pointer-events-auto absolute bottom-4 left-[138px] flex items-center gap-1.5">
+    <div className="pointer-events-auto absolute bottom-4 left-[176px] flex items-center gap-1.5">
       <button
         type="button"
         onClick={onCycleStyle}
