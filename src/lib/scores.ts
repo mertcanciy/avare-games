@@ -50,6 +50,7 @@ export const MAX_POINTS_PER_SEC: Record<GameSlug, number> = {
   traffic: 8000,
 };
 export const POINTS_BURST = 5000;
+export const SCORE_VISIT_MS = 24 * 60 * 60 * 1000;
 
 export interface BoardRow {
   rank: number;

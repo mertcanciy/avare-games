@@ -1,9 +1,10 @@
 import { db, k } from "@/lib/server/db";
-import { MAX_POINTS_PER_SEC, POINTS_BURST, isGameSlug } from "@/lib/scores";
+import { MAX_POINTS_PER_SEC, POINTS_BURST, SCORE_VISIT_MS, isGameSlug } from "@/lib/scores";
 import { bearer, playerIdFromToken } from "@/lib/server/players";
 
 const MAX_CHUNK_SEC = 60 * 60;
 const SCORE_TTL = 60 * 60 * 24;
+const VISIT_CLOCK_GRACE_MS = 5 * 60 * 1000;
 
 const REPORT_VISIT = `
 local points, seconds, now = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
@@ -20,7 +21,7 @@ elapsed = math.min(elapsed, tonumber(ARGV[4]))
 local added = math.max(0, math.min(points - previous, math.floor(tonumber(ARGV[5]) * elapsed + tonumber(ARGV[6]) + 0.5)))
 redis.call("HSET", KEYS[1], "points", ARGV[1], "seconds", ARGV[2], "added", added)
 redis.call("EXPIRE", KEYS[1], ARGV[7])
-redis.call("SET", KEYS[2], math.max(last or 0, now), "EX", ARGV[7])
+redis.call("SET", KEYS[2], math.max(last or 0, now), "EX", ARGV[9])
 local total = "0"
 if added > 0 then
   total = redis.call("ZINCRBY", KEYS[3], added, ARGV[8])
@@ -52,13 +53,19 @@ export async function POST(req: Request) {
   const r = db();
   const now = Date.now();
   if (body?.visit !== undefined) {
-    if (typeof body.visit !== "string" || !/^[a-f0-9]{32}$/.test(body.visit)) {
+    const visit = typeof body.visit === "string" ? /^(\d{13}):[a-f0-9]{32}$/.exec(body.visit) : null;
+    if (!visit) {
       return Response.json({ error: "bad visit" }, { status: 400 });
+    }
+    const started = Number(visit[1]);
+    const expires = started + SCORE_VISIT_MS + VISIT_CLOCK_GRACE_MS;
+    if (started > now + VISIT_CLOCK_GRACE_MS || expires <= now) {
+      return Response.json({ error: "expired visit" }, { status: 400 });
     }
     const [added, total] = await r.eval<(string | number)[], [number | string, number | string]>(
       REPORT_VISIT,
       [`score-visit:${id}:${game}:${body.visit}`, k.last(id, game), k.lb(game), k.lb("all")],
-      [points, seconds, now, MAX_CHUNK_SEC, MAX_POINTS_PER_SEC[game], POINTS_BURST, SCORE_TTL, id],
+      [points, seconds, now, MAX_CHUNK_SEC, MAX_POINTS_PER_SEC[game], POINTS_BURST, Math.ceil((expires - now) / 1000), id, SCORE_TTL],
     );
     return Response.json({ added: Number(added), total: Number(added) > 0 ? Number(total) : undefined });
   }

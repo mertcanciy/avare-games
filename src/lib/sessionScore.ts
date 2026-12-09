@@ -7,11 +7,17 @@
  * starts a new run, so earned = the sum of the score's increases.
  */
 import { GameSlug } from "./games";
+import { SCORE_VISIT_MS } from "./scores";
 import { useUserStore } from "./store";
 
 interface Session {
   game: GameSlug;
   visit: string;
+  visitStarted: number;
+  visitPoints: number;
+  visitPlayMs: number;
+  attemptedPoints: number;
+  attemptedPlayMs: number;
   last: number;
   earned: number;
   reported: number;
@@ -27,9 +33,14 @@ let session: Session | null = null;
 const listeners = new Set<() => void>();
 
 export function beginSession(slug: GameSlug) {
-  const visit = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-  session = { game: slug, visit, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, playingSince: 0, beaconPoints: 0, sendingPoints: 0, inFlight: null };
+  const visitStarted = Date.now();
+  session = { game: slug, visit: visitId(visitStarted), visitStarted, visitPoints: 0, visitPlayMs: 0, attemptedPoints: 0, attemptedPlayMs: 0, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, playingSince: 0, beaconPoints: 0, sendingPoints: 0, inFlight: null };
   emit();
+}
+
+function visitId(started: number) {
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${started}:${nonce}`;
 }
 
 /** The game's current score (called when its HUD changes). */
@@ -76,8 +87,18 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     s.playingSince = now;
   }
   const points = Math.round(s.earned);
+  const now = Date.now();
+  if (now - s.visitStarted >= SCORE_VISIT_MS) {
+    s.visit = visitId(now);
+    s.visitStarted = now;
+    s.visitPoints = s.attemptedPoints;
+    s.visitPlayMs = s.attemptedPlayMs;
+  }
   if (points <= Math.max(s.reported, s.beaconPoints, s.sendingPoints) || s.playMs <= 0) return;
-  const body = JSON.stringify({ game: s.game, visit: s.visit, points, seconds: s.playMs / 1000, token });
+  if (points <= s.visitPoints || s.playMs <= s.visitPlayMs) return;
+  s.attemptedPoints = points;
+  s.attemptedPlayMs = s.playMs;
+  const body = JSON.stringify({ game: s.game, visit: s.visit, points: points - s.visitPoints, seconds: (s.playMs - s.visitPlayMs) / 1000, token });
   if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
     s.beaconPoints = points;
     return;
