@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import type { Building, CityData } from "./cityGen";
+import { mulberry32, type Building, type CityData } from "./cityGen";
 import { getFacadeMaterial, makeFacadeAttributes } from "./facade";
 import {
   asphaltTexture,
@@ -123,12 +123,14 @@ export default function City({
   city,
   night = 0,
   wetRoad = false,
+  outskirtFields = false,
 }: {
   city: CityData;
   /** 0 = day … 1 = night: lit windows, glowing lamps and storefronts */
   night?: number;
   /** rain-slicked reflective night asphalt (used by Drift) */
   wetRoad?: boolean;
+  outskirtFields?: boolean;
   /** @deprecated kept for older call sites */
   lampSpacing?: number;
   /** @deprecated kept for older call sites */
@@ -230,7 +232,37 @@ export default function City({
     ];
   }, [city.size]);
   // plain colour: a finely repeated texture this far out only shimmers
-  const outskirtMat = useMemo(() => new THREE.MeshStandardMaterial({ color: "#7d7b76", roughness: 0.97 }), []);
+  const outskirtMat = useMemo(() => {
+    if (!outskirtFields) return new THREE.MeshStandardMaterial({ color: "#7d7b76", roughness: 0.97 });
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const g = c.getContext("2d")!;
+    const rand = mulberry32(17);
+    for (let y = 0; y < 256; y += 32) {
+      for (let x = 0; x < 256; x += 32) {
+        const tone = Math.floor(rand() * 28);
+        g.fillStyle = `rgb(${105 + tone},${111 + tone},${74 + tone})`;
+        g.fillRect(x, y, 32, 32);
+        g.fillStyle = "rgba(61, 66, 43, 0.16)";
+        g.fillRect(x, y, 32, 1);
+        g.fillRect(x, y, 1, 32);
+      }
+    }
+    const map = new THREE.CanvasTexture(c);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({ map, roughness: 0.97 });
+  }, [outskirtFields]);
+  const outskirtsGeo = useMemo(() => outskirts.map(({ x, z, w, d }) => {
+    const geo = new THREE.PlaneGeometry(w, d);
+    if (outskirtFields) {
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, (x + (uv.getX(i) - 0.5) * w) / 640, (-z + (uv.getY(i) - 0.5) * d) / 640);
+      }
+    }
+    return geo;
+  }), [outskirts, outskirtFields]);
 
   // ---------- sidewalks / parks ----------
   // one box per block: concrete curb sides with the paving on its top face
@@ -322,9 +354,7 @@ export default function City({
       </mesh>
 
       {outskirts.map((o, i) => (
-        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[o.x, 0, o.z]} material={outskirtMat} receiveShadow>
-          <planeGeometry args={[o.w, o.d]} />
-        </mesh>
+        <mesh key={i} rotation={[-Math.PI / 2, 0, 0]} position={[o.x, 0, o.z]} material={outskirtMat} geometry={outskirtsGeo[i]} receiveShadow />
       ))}
 
       <instancedMesh ref={markRef} args={[undefined, undefined, n(segments.length)]} material={markMat} receiveShadow>

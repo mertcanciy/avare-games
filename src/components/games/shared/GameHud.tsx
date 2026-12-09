@@ -206,10 +206,22 @@ export function HudBar({ label, value, accent }: { label: string; value: number;
 }
 
 /** Edge-of-map warning: show while the player is near / at the play-area boundary. */
-export function HudEdge({ show, text = "Şehrin sınırı. Geri dön." }: { show: boolean; text?: string }) {
-  if (!show) return null;
+export function HudEdge({
+  show,
+  text = "Şehrin sınırı. Geri dön.",
+  visibilityRef,
+}: {
+  show: boolean;
+  text?: string;
+  visibilityRef?: React.Ref<HTMLDivElement>;
+}) {
+  if (!show && !visibilityRef) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-[34%] flex justify-center px-4 animate-fade-up">
+    <div
+      ref={visibilityRef}
+      style={visibilityRef ? { visibility: "hidden" } : undefined}
+      className={`pointer-events-none absolute inset-x-0 top-[34%] flex justify-center px-4${visibilityRef ? "" : " animate-fade-up"}`}
+    >
       <span className="flex items-center gap-2.5 rounded-full bg-[#0a0a0a]/90 py-2 pl-2 pr-4 text-[14px] font-semibold text-white phone:gap-2 phone:py-1.5 phone:pl-1.5 phone:pr-3.5 phone:text-[12.5px]">
         <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-red text-[15px] font-extrabold text-white phone:size-6 phone:text-[13px]">
           !
