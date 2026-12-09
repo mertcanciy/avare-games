@@ -911,12 +911,21 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
   const turnRelativeToTravel = (turn: number) => {
-    if (!turn || (touch && virtualStick.active)) return turn;
-    const { camYaw, web, vel } = st.current;
+    const { camYaw, web, vel, wings } = st.current;
+    if (!turn || wings || (touch && virtualStick.active)) return turn;
     if (vel.x * vel.x + vel.z * vel.z < 1) return turn;
     const dx = web ? web.dx : -Math.sin(camYaw);
     const dz = web ? web.dz : -Math.cos(camYaw);
     return Math.sign(vel.x * dx + vel.z * dz) * turn;
+  };
+
+  const rememberAnchorTurn = (turn: number, h: number) => {
+    const s = st.current;
+    const side = turnRelativeToTravel(turn);
+    if (side) {
+      s.anchorTurn = Math.sign(side);
+      s.anchorTurnTime = ANCHOR_TURN_MEMORY;
+    } else s.anchorTurnTime = Math.max(0, s.anchorTurnTime - h);
   };
 
   const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
@@ -1578,12 +1587,6 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       s.inY = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
     }
     const turnIntent = steeringTurn(s.inX, touch);
-    const anchorTurn = turnRelativeToTravel(turnIntent);
-    if (s.onGround || s.wall || s.zip) s.anchorTurnTime = 0;
-    else if (anchorTurn) {
-      s.anchorTurn = Math.sign(anchorTurn);
-      s.anchorTurnTime = ANCHOR_TURN_MEMORY;
-    } else s.anchorTurnTime = Math.max(0, s.anchorTurnTime - h);
     if (stepSling(h, k)) return;
     // touch, airborne: stick sideways turns (view + path together, see the camera
     // yaw in useFrame) instead of pushing sideways, which read as sliding off
@@ -1623,6 +1626,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
 
     if (s.wall) {
+      s.anchorTurnTime = 0;
       stepWall(h, sprint);
       collectRings();
       return;
@@ -1630,6 +1634,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
     const w = s.web;
     if (s.zip) {
+      s.anchorTurnTime = 0;
       stepZip(h);
       if (!s.zip && (s.wall || s.onGround)) {
         collectRings();
@@ -1639,6 +1644,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       const gy = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.near(s.pos.x, s.pos.z));
       const grounded = !s.web && s.pos.y <= gy + 0.03 && s.vel.y <= 0.5;
       if (grounded) {
+        s.anchorTurnTime = 0;
         // charging a jump: plant the feet
         const target = _tmp.copy(_wish).multiplyScalar(s.chargeT >= 0 ? 0 : sprint ? SPRINT : RUN);
         const a = 1 - Math.exp(-14 * h);
@@ -1689,6 +1695,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         s.vel.multiplyScalar(1 - Math.min(0.5, (s.wings ? WING.drag : 0.0016) * sp * h));
 
         if (w && s.holding) {
+          rememberAnchorTurn(turnIntent, h);
           stepRope(w, s.pos, s.vel, h, sp, s.inY, carve ? 0 : s.inX);
           if (w.t > w.arrive + 0.3 && s.pos.y <= gy + 0.05 && s.vel.y <= 0.5) {
             releaseWeb(false);
@@ -1707,6 +1714,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
             s.wings = true;
             s.flipT = -1;
           }
+          rememberAnchorTurn(turnIntent, h);
           if (s.wings) stepGlide(h, hv, carve);
           else {
             // air control
