@@ -41,6 +41,7 @@ const MAX_SPEED = 52;
 /** swing cruise speed (≈ 130 km/h): pumping fades out towards it, extra drag above it */
 const SWING_CRUISE = 36;
 const SWING_DRAG_START = 26;
+const ANCHOR_TURN_MEMORY = 0.4;
 /** pump: tangential push at the bottom of the arc while the player pushes forward (m/s²) */
 const PUMP = 12;
 /** rope reel-in rate towards the safe length (m/s) */
@@ -183,8 +184,6 @@ const TOUCH = {
   groundFollow: 2.4,
   /** cap on the sideways pull while swinging (m/s², ≈ 4 g) */
   swingPullMax: 40,
-  /** anchor search leans this far towards the stick (rad at full stick) */
-  anchorLean: 0.5,
 };
 // No sprint from the stick: a full push is a run, exactly like W. The stick's
 // full deflection is only ~50 px on a phone, so "pushed to the rim = sprint"
@@ -194,6 +193,15 @@ const TOUCH = {
 function touchTurn(x: number) {
   const m = Math.max(0, Math.abs(x) - TOUCH.deadzone) / (1 - TOUCH.deadzone);
   return Math.sign(x) * Math.pow(m, 1.35);
+}
+
+function lateralInput(k: Set<string>) {
+  if (virtualStick.active) return virtualStick.x;
+  return (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+}
+
+function steeringTurn(x: number, touch: boolean) {
+  return touch && virtualStick.active ? touchTurn(x) : x;
 }
 
 /** charge 0..1 from the seconds Shift + web have been held on the ground */
@@ -650,6 +658,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     wallSide: 1,
     /** raw movement input (stick or keys): x right, y forward */
     inX: 0,
+    anchorTurn: 0,
+    anchorTurnTime: 0,
     inY: 0,
     zipCool: 0,
     /** a web needs a fresh press (after a wall jump / zip) */
@@ -780,17 +790,15 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   };
 
   /** Pick an anchor on a building face above and ahead (PS4-style). */
-  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, heading: number, clearance: number): boolean => {
+  const findAnchor = (out: THREE.Vector3, normal: THREE.Vector3, heading: number, turn: number, clearance: number): number | null => {
     const s = st.current;
     _origin.copy(s.pos).setY(s.pos.y + COM_H);
-    // touch: lean the search towards where the stick points
-    const turn = touch ? touchTurn(s.inX) : 0;
     const hx = -Math.sin(heading);
     const hz = -Math.cos(heading);
     // alternate sides for a rhythm (left hand, right hand, …); while turning, the
     // anchor goes on the inside of the turn so the swing curves round it
     _right.set(-hz, 0, hx);
-    const turning = Math.abs(turn) > 0.12;
+    const turning = turn !== 0;
     const prefer = turning ? Math.sign(turn) : s.lastHand === 1 ? -1 : 1;
     // Don't choose an anchor that pulls farther into a nearby street wall.
     const rightClear = raycastBuildings(_origin, _right, 12, city.buildings)?.dist ?? 12;
@@ -799,6 +807,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const canUseSkyAnchor = s.pos.y <= SKY_ANCHOR_MAX_Y;
     const maxReach = canUseSkyAnchor ? 75 : 95;
     let bestScore = -Infinity;
+    let bestInside = false;
     for (let e = 0; e < 5; e++) {
       const elev = 0.5 + e * 0.2; // 29°..74°
       const ce = Math.cos(elev);
@@ -840,8 +849,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           headOn * 14 -
           reelNeeded * 1.4 +
           side * prefer * (turning ? 22 : 3);
-        if (score > bestScore && !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance)) {
+        const inside = turning && side * prefer > 0;
+        if ((!bestInside && inside || bestInside === inside && score > bestScore) &&
+            !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance)) {
           bestScore = score;
+          bestInside = inside;
           _best.set(hit.point.x, ay, hit.point.z);
           normal.set(nn.x, nn.y, nn.z);
         }
@@ -849,52 +861,72 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
     if (bestScore > -Infinity && (s.onGround || !canUseSkyAnchor)) {
       out.copy(_best);
-      return true;
+      return heading;
     }
     // A forward sky anchor keeps airborne swings in the street corridor.
-    if (!canUseSkyAnchor) return false;
-    const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
+    if (!canUseSkyAnchor) return null;
     const skyReach = s.onGround ? 16 : 31;
     const lim = city.bounds.max - 25;
     const sideReach = s.onGround ? 5 : 1.5;
     const skyRise = s.onGround ? 24 : 27;
     const rises = [skyRise, skyRise + 16, skyRise + 32, skyRise + 48];
-    for (const reach of [skyReach, skyReach * 0.55]) for (const rise of rises) for (const side of [skySide, -skySide]) {
-      out.copy(_origin).addScaledVector(_right, side * sideReach);
+    const findSkyAnchor = (reach: number, rise: number, side: number, yaw: number) => {
+      const dx = -Math.sin(yaw);
+      const dz = -Math.cos(yaw);
+      out.copy(_origin);
       // never let a sky anchor pull the hero out of the play area
-      out.x = THREE.MathUtils.clamp(out.x + hx * reach, -lim, lim);
+      out.x = THREE.MathUtils.clamp(out.x - dz * side * sideReach + dx * reach, -lim, lim);
       out.y += rise;
-      out.z = THREE.MathUtils.clamp(out.z + hz * reach, -lim, lim);
-      if (!swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance)) {
+      out.z = THREE.MathUtils.clamp(out.z + dx * side * sideReach + dz * reach, -lim, lim);
+      if (turning && side * ((out.x - _origin.x) * _right.x + (out.z - _origin.z) * _right.z) <= 0) return false;
+      if (!swingPathBlocked(out.x, out.y, out.z, dx, dz, clearance)) {
         normal.set(0, 0, 0);
         return true;
+      }
+      return false;
+    };
+    if (turning) {
+      for (const side of [prefer, -prefer]) {
+        for (const lean of [0, 0.12, 0.25]) {
+          const yaw = heading - side * lean;
+          for (const reach of [skyReach, skyReach * 0.55]) for (const rise of rises) {
+            if (findSkyAnchor(reach, rise, side, yaw)) return yaw;
+          }
+        }
+        if (bestInside) break;
+      }
+    } else {
+      const skySide = (prefer > 0 ? rightClear : leftClear) < 4 ? -prefer : prefer;
+      for (const reach of [skyReach, skyReach * 0.55]) for (const rise of rises) {
+        if (findSkyAnchor(reach, rise, skySide, heading) || findSkyAnchor(reach, rise, -skySide, heading)) return heading;
       }
     }
     if (bestScore > -Infinity) {
       out.copy(_best);
-      return true;
+      return heading;
     }
-    return false;
+    return null;
   };
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
-  const attachWeb = (looking: boolean) => {
+  const attachWeb = (looking: boolean, k: Set<string>) => {
     const s = st.current;
     const hv = Math.hypot(s.vel.x, s.vel.z);
+    const turn = steeringTurn(lateralInput(k), touch) || (!s.onGround && !looking && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
     let heading = s.camYaw;
     if (hv > 6) {
-      const diff = Math.atan2(-s.vel.x, -s.vel.z) - heading;
-      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
+      const velocityYaw = Math.atan2(-s.vel.x, -s.vel.z);
+      const diff = velocityYaw - heading;
+      heading = turn ? velocityYaw : heading + Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
     }
-    const turn = touch ? touchTurn(s.inX) : s.inX;
-    if (touch) heading -= turn * TOUCH.anchorLean;
     if (!looking && turn === 0) {
       const lane = Math.round(heading / (Math.PI / 2)) * Math.PI / 2;
       if (Math.abs(heading - lane) < 0.35) heading = lane;
     }
     const anchor = new THREE.Vector3();
-    if (!findAnchor(anchor, _anchorN, heading, SWING_COLLISION_RADIUS)) return;
+    const travelYaw = findAnchor(anchor, _anchorN, heading, turn, SWING_COLLISION_RADIUS);
+    if (travelYaw === null) return;
     _com.copy(s.pos).setY(s.pos.y + COM_H);
     const dist = _com.distanceTo(anchor);
     // Leave room for the soft rope and swing clear of the street.
@@ -904,8 +936,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     _d.copy(anchor).sub(_com);
     const hand: 0 | 1 = _d.dot(_right) > 0 ? 1 : 0;
     // Travel direction of this swing, used for steering assist and the apex release.
-    const dx = -Math.sin(heading);
-    const dz = -Math.cos(heading);
+    const dx = -Math.sin(travelYaw);
+    const dz = -Math.cos(travelYaw);
     s.web = { anchor, len: dist, maxLen, t: 0, arrive: dist / SWING_WEB_SPEED, hand, dx, dz, slack: 0 };
     s.lastHand = hand;
     s.holding = true;
@@ -1167,6 +1199,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.styleChain = 0;
     s.visOff.set(0, 0, 0);
     s.camYaw = spawn.yaw;
+    s.anchorTurnTime = 0;
     s.camFollowReturn = false;
     s.wasManualLook = false;
     s.camSwing = 0;
@@ -1528,13 +1561,18 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const s = st.current;
     _fwd.set(-Math.sin(s.camYaw), 0, -Math.cos(s.camYaw));
     _right.copy(_fwd).cross(_up);
+    s.inX = lateralInput(k);
     if (virtualStick.active) {
-      s.inX = virtualStick.x;
       s.inY = virtualStick.y;
     } else {
-      s.inX = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
       s.inY = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
     }
+    const turnIntent = steeringTurn(s.inX, touch);
+    if (s.onGround || s.wall || s.zip) s.anchorTurnTime = 0;
+    else if (turnIntent) {
+      s.anchorTurn = Math.sign(turnIntent);
+      s.anchorTurnTime = ANCHOR_TURN_MEMORY;
+    } else s.anchorTurnTime = Math.max(0, s.anchorTurnTime - h);
     if (stepSling(h, k)) return;
     // touch, airborne: stick sideways turns (view + path together, see the camera
     // yaw in useFrame) instead of pushing sideways, which read as sliding off
@@ -1544,7 +1582,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.wishMag = Math.min(1, Math.hypot(s.inX, s.inY));
     if (wl > 1) _wish.divideScalar(wl);
     if (carve) {
-      const turn = -touchTurn(s.inX); // + = left
+      const turn = -turnIntent; // + = left
       if (s.web && s.holding) {
         // swinging: a sideways pull bends the path (the rope stays where it stuck;
         // the rope constraint takes out whatever pulls along it)
@@ -1839,11 +1877,11 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           else {
             s.tapVx = s.vel.x;
             s.tapVz = s.vel.z;
-            attachWeb(looking);
+            attachWeb(looking, k);
             if (s.web) s.tapT = 0;
             else jump(0); // nothing to web (high roof, open sky): just jump
           }
-        } else if (pressed && !s.holding && !s.webLock && !s.zip) attachWeb(looking);
+        } else if (pressed && !s.holding && !s.webLock && !s.zip) attachWeb(looking, k);
         if (!wantWeb && s.holding) {
           if (s.tapT >= 0) {
             // a tap (still within TAP_WINDOW, so still low): drop the web without a boost and jump instead
