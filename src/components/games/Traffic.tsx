@@ -26,6 +26,7 @@ const MAX_SPEED = 62; // m/s ≈ 223 km/h
 const EYE_Y = 1.09;
 const PLAYER_HALF_W = 0.95;
 const PLAYER_HALF_L = 2.25;
+const HEADLIGHT_CLEAR_DISTANCE = 20;
 const _tmp = new THREE.Vector3();
 const _tmp2 = new THREE.Vector3();
 
@@ -345,7 +346,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       cam.fov = 55;
     }
     // ---- same-direction traffic (moves towards -Z) ----
-    let headlightRange = 12;
+    let headlightRange = HEADLIGHT_CLEAR_DISTANCE;
     let cockpitBlocked = false;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
@@ -492,7 +493,10 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       }
     }
 
-    if (headlight.current) headlight.current.intensity = (420 + hb * 900) * Math.pow(headlightRange / 12, 1.5);
+    if (headlight.current) {
+      const beamScale = (headlightRange / HEADLIGHT_CLEAR_DISTANCE) ** 2;
+      headlight.current.intensity = (420 + hb * 900 * beamScale) * beamScale;
+    }
     const crashView = !debugCam && (s.crashT > 0 || cockpitBlocked);
     cockpitVisible.current = !crashView && !debugCam;
     if (crashView) {
