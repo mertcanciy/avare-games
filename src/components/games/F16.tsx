@@ -27,6 +27,7 @@ const SUB = 1 / 120;
 const RING_COUNT = 22;
 const RING_R = 10;
 const CRASH_RESET = 3.2;
+const RETURN_MARGIN = 260;
 
 /* scratch objects (no allocations in the frame loop) */
 const _v = new THREE.Vector3();
@@ -35,6 +36,9 @@ const _fwd = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
+const _cameraRay = new THREE.Ray();
+const _cameraBox = new THREE.Box3();
+const _cameraHit = new THREE.Vector3();
 const _look = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _eul = new THREE.Euler();
@@ -45,6 +49,26 @@ const Q_FLIP = new THREE.Quaternion().setFromAxisAngle(WORLD_UP, Math.PI);
 const _aimAxis = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _camM = new THREE.Matrix4();
+
+function clearChaseView(jet: THREE.Vector3, camera: THREE.Vector3, buildings: Building[]) {
+  const ray = _cameraRay;
+  ray.origin.copy(jet);
+  ray.direction.copy(camera).sub(jet);
+  const distance = ray.direction.length();
+  if (distance === 0) return;
+  ray.direction.multiplyScalar(1 / distance);
+  let clear = distance;
+  for (const b of buildings) {
+    _cameraBox.min.set(b.x - b.w / 2, b.y0, b.z - b.d / 2);
+    _cameraBox.max.set(b.x + b.w / 2, b.h, b.z + b.d / 2);
+    _cameraBox.expandByScalar(0.8);
+    if (_cameraBox.containsPoint(jet)) _cameraBox.expandByScalar(-0.8);
+    if (ray.intersectBox(_cameraBox, _cameraHit)) {
+      clear = Math.min(clear, Math.max(0, jet.distanceTo(_cameraHit) - 0.3));
+    }
+  }
+  if (clear < distance) ray.at(clear, camera);
+}
 
 /*
  * Mouse aim (War Thunder style): the mouse moves an aim direction in the world,
@@ -239,18 +263,23 @@ function F16Scene({
   reticle: React.RefObject<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>;
 }) {
   const photo = useMemo(() => readPhoto(), []);
-  const city = useMemo(
-    () =>
-      generateCity({
-        blocks: 16,
-        blockSize: 70,
-        roadWidth: 26,
-        seed: 11,
-        maxHeight: 175,
-        towerChance: 0.2,
-      }),
-    []
-  );
+  const city = useMemo(() => {
+    const city = generateCity({
+      blocks: 16,
+      blockSize: 70,
+      roadWidth: 26,
+      seed: 11,
+      maxHeight: 175,
+      towerChance: 0.2,
+    });
+    const sceneryStart = city.bounds.max + RETURN_MARGIN + 60;
+    city.skyline = city.skyline.filter((b) =>
+      Math.max(Math.abs(b.x) - b.w / 2, Math.abs(b.z) - b.d / 2) > sceneryStart
+    );
+    return city;
+  }, []);
+  const returnBoundary = city.bounds.max + RETURN_MARGIN;
+  const outsideFlightArea = (pos: THREE.Vector3) => Math.max(Math.abs(pos.x), Math.abs(pos.z)) > returnBoundary;
   const route = useMemo(() => makeRingRoute(city), [city]);
   const ringsRef = useRef<RingData[]>(route.rings);
 
@@ -622,6 +651,7 @@ function F16Scene({
       } else {
         cam.position.lerp(_camPos, Math.min(1, dt * 12));
       }
+      clearChaseView(s.pos, cam.position, cand);
       // partial roll follow
       // a little of the jet's bank leaks into the horizon for feel
       _v2.copy(WORLD_UP).lerp(_up, 0.22).normalize();
@@ -700,8 +730,8 @@ function F16Scene({
         bannerText: s.bannerText,
         stall: s.stall,
         g: Math.round(s.g * 10) / 10,
-        // past the street grid: the jet is being turned back towards the city
-        edge: Math.max(Math.abs(s.pos.x), Math.abs(s.pos.z)) > city.bounds.max + 120,
+        // match the point where the jet actually starts turning back
+        edge: outsideFlightArea(s.pos),
       };
       const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${nh.rings}|${nh.combo}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}|${nh.edge}`;
       if (key !== s.lastHud) {
@@ -843,13 +873,12 @@ function F16Scene({
       stt.pos.addScaledVector(_fwd, stt.speed * h);
 
       // soft world bounds: turn back toward the city
-      const bnd = city.bounds.max + 260;
-      if (Math.abs(stt.pos.x) > bnd || Math.abs(stt.pos.z) > bnd) {
+      if (outsideFlightArea(stt.pos)) {
         _v.set(-stt.pos.x, 0, -stt.pos.z).normalize();
         const cross = _fwd.z * _v.x - _fwd.x * _v.z;
         stt.q.premultiply(_dq.setFromAxisAngle(WORLD_UP, (cross > 0 ? 1 : -1) * 1.0 * h)).normalize();
-        stt.pos.x = THREE.MathUtils.clamp(stt.pos.x, -bnd - 5, bnd + 5);
-        stt.pos.z = THREE.MathUtils.clamp(stt.pos.z, -bnd - 5, bnd + 5);
+        stt.pos.x = THREE.MathUtils.clamp(stt.pos.x, -returnBoundary - 5, returnBoundary + 5);
+        stt.pos.z = THREE.MathUtils.clamp(stt.pos.z, -returnBoundary - 5, returnBoundary + 5);
       }
       if (stt.pos.y > 600) {
         stt.pos.y = 600;

@@ -213,10 +213,12 @@ export default function Cockpit({
   color = "#b45309",
   maxSpeedKmh = 260,
   visible = true,
+  visibleRef,
   mirror = true,
   highBeamRef,
 }: {
   visible?: boolean;
+  visibleRef?: React.RefObject<boolean>;
   /** render the rear-view mirror live (a second, small scene render per frame) */
   mirror?: boolean;
   /** 0..1 high-beam tell-tale brightness */
@@ -357,6 +359,7 @@ export default function Cockpit({
   }, []);
 
   useFrame(() => {
+    if (root.current && visibleRef) root.current.visible = visible && visibleRef.current;
     if (wheel.current) wheel.current.rotation.z = -(steerRef.current ?? 0) * 1.6;
     const sp = THREE.MathUtils.clamp((speedRef.current ?? 0) / maxSpeedKmh, 0, 1);
     const rpm = THREE.MathUtils.clamp((rpmRef.current ?? 0) / 8, 0, 1);
@@ -371,7 +374,7 @@ export default function Cockpit({
   // the post-processing composer (priority 1) draws the main view
   useFrame(({ gl, scene, camera: cam }, dt) => {
     const b = body.current;
-    if (!mirror || !visible || !b) return;
+    if (!mirror || !root.current?.visible || !b) return;
     // refresh the mirror every other frame on a struggling GPU, and on
     // high-refresh displays (> ~90 Hz; half rate is plenty for a 5 cm mirror
     // and each refresh is a whole second scene render). The refresh rate comes
