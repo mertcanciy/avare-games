@@ -4,10 +4,11 @@ import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from
 import type { ReactNode, RefObject } from "react";
 import { useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { Color, Group, Mesh, MeshBasicMaterial } from "three";
+import { AdditiveBlending, Color, Group, Mesh, MeshBasicMaterial } from "three";
 import Jet, { type JetControls } from "./Jet";
 import { makeFlameGeometry, makeFlameMaterial } from "./flame";
 import { PLANES, type PlaneId } from "./planes";
+import { glowTexture } from "./textures";
 
 type Controls = RefObject<JetControls>;
 
@@ -25,6 +26,11 @@ class ModelFallback extends Component<{ children: ReactNode; fallback: ReactNode
 
 const DRY = new Color("#8e4427");
 const HOT = new Color(4, 1.7, 0.6);
+const NAV_LIGHTS = [
+  ["Port red", new Color("#ff2a1a").multiplyScalar(3)],
+  ["Starboard green", new Color("#20ff60").multiplyScalar(3)],
+  ["Tail white", new Color("#ffffff").multiplyScalar(3)],
+] as const;
 
 function Exhaust({ nozzles, controls }: { nozzles: (typeof PLANES)[PlaneId]["nozzles"]; controls: Controls }) {
   const plumes = useRef<Group>(null);
@@ -70,26 +76,41 @@ function Exhaust({ nozzles, controls }: { nozzles: (typeof PLANES)[PlaneId]["noz
 
 function ImportedAircraft({ url, planeId, controls }: { url: string; planeId: PlaneId; controls: Controls }) {
   const { scene } = useGLTF(url, false, false);
-  const { model, canopy } = useMemo(() => {
+  const { model, cockpitObstructions, navLights } = useMemo(() => {
     const model = scene.clone(true);
     model.traverse((object) => {
       if (object instanceof Mesh) {
-        object.castShadow = true;
+        object.castShadow = !Array.isArray(object.material) && !object.material.transparent;
         object.receiveShadow = true;
       }
     });
-    return { model, canopy: model.getObjectByName("Canopy") };
+    return {
+      model,
+      cockpitObstructions: [model.getObjectByName("Canopy"), model.getObjectByName("Pilot")],
+      navLights: NAV_LIGHTS.flatMap(([name, color]) => {
+        const marker = model.getObjectByName(name.replaceAll(" ", "_"));
+        return marker ? [{ name, color, position: marker.position }] : [];
+      }),
+    };
   }, [scene]);
-  const canopyRef = useRef(canopy);
+  const cockpitObstructionsRef = useRef(cockpitObstructions);
 
   useFrame(() => {
-    if (canopyRef.current) canopyRef.current.visible = !controls.current.cockpit;
+    for (const object of cockpitObstructionsRef.current) {
+      if (object) object.visible = !controls.current.cockpit;
+    }
   });
 
   return (
     <>
       {/* The clone owns its transforms; useGLTF's cache owns the shared geometry and materials. */}
       <primitive object={model} dispose={null} />
+      {navLights.map(({ name, color, position }) => (
+        <sprite key={name} position={position} scale={0.82}>
+          <spriteMaterial map={glowTexture()} color={color} blending={AdditiveBlending}
+            depthWrite={false} transparent toneMapped={false} fog={false} />
+        </sprite>
+      ))}
       <Exhaust nozzles={PLANES[planeId].nozzles} controls={controls} />
     </>
   );
