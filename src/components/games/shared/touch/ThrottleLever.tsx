@@ -15,8 +15,9 @@ const MIL = 0.84;
 const AB_ON = 0.9;
 const AB_OFF = 0.86;
 
-export default function ThrottleLever({ initial = 0.65 }: { initial?: number }) {
+export default function ThrottleLever({ active, initial = 0.65 }: { active: boolean; initial?: number }) {
   const track = useRef<HTMLDivElement>(null);
+  const lever = useRef<HTMLDivElement>(null);
   const g = useRef({ id: -1, y0: 0, v0: 0, v: initial * MIL, ab: false });
   const [shown, setShown] = useState({ v: initial * MIL, ab: false, active: false });
 
@@ -38,6 +39,12 @@ export default function ThrottleLever({ initial = 0.65 }: { initial?: number }) 
     };
   }, []);
 
+  useEffect(() => {
+    if (!active && lever.current?.hasPointerCapture(g.current.id)) {
+      lever.current.releasePointerCapture(g.current.id);
+    }
+  }, [active]);
+
   const end = (e: React.PointerEvent) => {
     if (e.pointerId !== g.current.id) return;
     g.current.id = -1;
@@ -50,6 +57,7 @@ export default function ThrottleLever({ initial = 0.65 }: { initial?: number }) 
 
   return (
     <div
+      ref={lever}
       role="slider"
       aria-label="Gaz kolu"
       aria-valuemin={0}
@@ -60,7 +68,7 @@ export default function ThrottleLever({ initial = 0.65 }: { initial?: number }) 
       style={{ right: EDGE_RIGHT, bottom: EDGE_BOTTOM, width: "var(--tc-lever-w)", height: "var(--tc-lever-h)" }}
       onPointerDown={(e) => {
         const s = g.current;
-        if (s.id !== -1) return;
+        if (!active || s.id !== -1) return;
         e.preventDefault();
         e.stopPropagation();
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -72,7 +80,7 @@ export default function ThrottleLever({ initial = 0.65 }: { initial?: number }) 
       }}
       onPointerMove={(e) => {
         const s = g.current;
-        if (e.pointerId !== s.id || !track.current) return;
+        if (!active || e.pointerId !== s.id || !track.current) return;
         const r = track.current.getBoundingClientRect();
         const travel = Math.max(40, r.height * 0.78);
         s.v = Math.max(0, Math.min(1, s.v0 + (s.y0 - e.clientY) / travel));

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react";
 import { GameInfo } from "@/lib/games";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
-import { beginSession, flushScore, sessionPoints, setPlaying, subscribeSession } from "@/lib/sessionScore";
+import { beginSession, flushScore, sessionCreditedPoints, sessionPendingPoints, setPlaying, subscribeSession } from "@/lib/sessionScore";
 import { BoardList, MyRank, refreshBoards } from "@/components/site/Leaderboard";
 import { music, useMusicStore } from "@/lib/musicEngine";
 import { MUSIC } from "@/lib/music";
@@ -68,19 +68,24 @@ export default function PlayShell({ game }: { game: GameInfo }) {
    */
   useEffect(() => {
     beginSession(game.slug);
-    const onHide = () => {
-      if (document.visibilityState === "hidden") void flushScore(true);
+    return () => {
+      setPlaying(false);
+      void flushScore().then(refreshBoards);
     };
-    const onPageHide = () => void flushScore(true);
+  }, [game.slug]);
+
+  useEffect(() => {
+    const onHide = () => {
+      if (!touch && document.visibilityState === "hidden") void flushScore();
+    };
+    const onPageHide = (event: PageTransitionEvent) => void flushScore(!event.persisted);
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onPageHide);
-      setPlaying(false);
-      void flushScore().then(refreshBoards);
     };
-  }, [game.slug]);
+  }, [touch]);
 
   useEffect(() => {
     setPlaying(phase === "play");
@@ -222,7 +227,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
       </div>
 
       {/* touch controls, or the keyboard reference on desktop */}
-      {started && touch && <TouchControls slug={game.slug} />}
+      {touch && (started || (game.slug === "f16" && phase === "paused")) && <TouchControls slug={game.slug} active={started} />}
       {started && !touch && (
         <div className="absolute bottom-4 left-4 z-20 max-w-[20rem]">
           {showControls && <ControlsCard game={game} className="mb-2 animate-fade-up" />}
@@ -374,14 +379,15 @@ function StartBoard({ game, signedIn }: { game: GameInfo; signedIn: boolean }) {
   );
 }
 
-/** Paused: what this visit earned so far (it's already on the board). */
 function SessionPoints() {
-  const points = useSyncExternalStore(subscribeSession, sessionPoints, () => 0);
-  if (points <= 0) return null;
+  const credited = useSyncExternalStore(subscribeSession, sessionCreditedPoints, () => 0);
+  const pending = useSyncExternalStore(subscribeSession, sessionPendingPoints, () => 0);
+  if (credited <= 0 && pending <= 0) return null;
   return (
-    <p className="mt-5 text-[15px] font-semibold text-ink short:mt-2 short:text-[13px]">
-      Bu turda <span className="text-red tabular-nums">+{points.toLocaleString("tr-TR")}</span> puan, tablona eklendi.
-    </p>
+    <div className="mt-5 text-[15px] font-semibold text-ink short:mt-2 short:text-[13px]">
+      {credited > 0 && <p>Bu turda <span className="text-red tabular-nums">+{credited.toLocaleString("tr-TR")}</span> puan, tablona eklendi.</p>}
+      {pending > 0 && <p><span className="text-red tabular-nums">+{pending.toLocaleString("tr-TR")}</span> puan, tabloya eklenmeyi bekliyor.</p>}
+    </div>
   );
 }
 

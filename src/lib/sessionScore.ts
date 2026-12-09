@@ -9,71 +9,92 @@
 import { GameSlug } from "./games";
 import { useUserStore } from "./store";
 
-let game: GameSlug | null = null;
-let last = 0;
-let earned = 0;
-let reported = 0;
-let playMs = 0;
-let reportedMs = 0;
-let playingSince = 0;
+interface Session {
+  game: GameSlug;
+  last: number;
+  earned: number;
+  reported: number;
+  credited: number;
+  playMs: number;
+  reportedMs: number;
+  playingSince: number;
+  inFlight: Promise<boolean> | null;
+}
+
+let session: Session | null = null;
 const listeners = new Set<() => void>();
 
 export function beginSession(slug: GameSlug) {
-  game = slug;
-  last = earned = reported = playMs = reportedMs = playingSince = 0;
+  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, inFlight: null };
   emit();
 }
 
 /** The game's current score (called when its HUD changes). */
 export function trackScore(score: number) {
-  if (!game || !Number.isFinite(score)) return;
-  earned += score >= last ? score - last : score;
-  last = score;
+  if (!session || !Number.isFinite(score)) return;
+  session.earned += score >= session.last ? score - session.last : score;
+  session.last = score;
   emit();
 }
 
 /** Only time actually playing counts toward what the server accepts. */
 export function setPlaying(on: boolean) {
+  if (!session) return;
   const now = performance.now();
-  if (on && !playingSince) playingSince = now;
-  if (!on && playingSince) {
-    playMs += now - playingSince;
-    playingSince = 0;
+  if (on && !session.playingSince) session.playingSince = now;
+  if (!on && session.playingSince) {
+    session.playMs += now - session.playingSince;
+    session.playingSince = 0;
   }
 }
 
-export function sessionPoints() {
-  return Math.round(earned);
+export function sessionPendingPoints() {
+  return session ? Math.round(session.earned - session.reported) : 0;
+}
+
+export function sessionCreditedPoints() {
+  return session?.credited ?? 0;
 }
 
 /** Sends the points not reported yet. `beacon`: the page is going away. */
 export function flushScore(beacon = false): Promise<void> {
   const token = useUserStore.getState().user?.token;
-  if (!game || !token) return Promise.resolve();
-  if (playingSince) {
+  return session && token ? send(session, token, beacon) : Promise.resolve();
+}
+
+async function send(s: Session, token: string, beacon: boolean): Promise<void> {
+  if (s.inFlight) {
+    if (await s.inFlight) await send(s, token, beacon);
+    return;
+  }
+  if (s.playingSince) {
     const now = performance.now();
-    playMs += now - playingSince;
-    playingSince = now;
+    s.playMs += now - s.playingSince;
+    s.playingSince = now;
   }
-  const points = Math.round(earned - reported);
-  const seconds = (playMs - reportedMs) / 1000;
-  if (points <= 0 || seconds <= 0) return Promise.resolve();
-  reported += points;
-  reportedMs = playMs;
-  const body = JSON.stringify({ game, points, seconds, token });
-  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
-    return Promise.resolve();
-  }
-  return fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
-    .then((r) => {
-      if (!r.ok && r.status !== 401) throw new Error(String(r.status));
+  const played = s.playMs;
+  const points = Math.round(s.earned - s.reported);
+  const seconds = (played - s.reportedMs) / 1000;
+  if (points <= 0 || seconds <= 0) return;
+  const body = JSON.stringify({ game: s.game, points, seconds, token });
+  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) return;
+
+  s.inFlight = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
+    .then(async (response) => {
+      if (!response.ok) return false;
+      const { added } = await response.json();
+      if (!Number.isFinite(added)) return false;
+      s.reported += points;
+      s.reportedMs = played;
+      s.credited += added;
+      return true;
     })
-    .catch(() => {
-      // try again with the next flush
-      reported -= points;
-      reportedMs -= seconds * 1000;
-    })
-    .finally(emit);
+    .catch(() => false)
+    .finally(() => {
+      s.inFlight = null;
+      if (s === session) emit();
+    });
+  await s.inFlight;
 }
 
 export function subscribeSession(cb: () => void) {

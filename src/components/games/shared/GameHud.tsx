@@ -74,13 +74,14 @@ export function HudStat({
  * Centered pill hint (e.g. "click to look around"). Keyboard/mouse hints are
  * hidden on touch devices unless a `touchText` alternative is given.
  */
-export function HudCenter({ text, touchText, className }: { text: string; touchText?: string; className?: string }) {
+export function HudCenter({ text, touchText, className, belowCompactStats }: { text: string; touchText?: string; className?: string; belowCompactStats?: boolean }) {
   const touch = useIsTouch();
   if (touch && !touchText) return null;
   return (
     <div
       className={cn(
         "hud-avoid-song pointer-events-none absolute inset-x-0 top-5 flex justify-center px-40 short:top-3 narrow:top-16 narrow:px-4",
+        belowCompactStats && !touch && "phone:top-[calc(max(0.625rem,env(safe-area-inset-top))+8.75rem)] short:px-6",
         className,
         // touch landscape: the top band holds the back button, chips and stat grid; sit just below them
         touch && "short:!top-[calc(max(0.625rem,env(safe-area-inset-top))+5.6rem)] short:!px-6 narrow:!top-[9.75rem] narrow:!pl-16"

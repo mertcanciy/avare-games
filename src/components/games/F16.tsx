@@ -360,7 +360,14 @@ function F16Scene({
     s.throttle = 0.65;
     s.crashed = false;
     s.crashT = 0;
+    s.score = 0;
+    trackScore(0);
+    s.ringsGot = 0;
     s.combo = 0;
+    s.lowPassT = 0;
+    s.lowPassAcc = 0;
+    s.bannerT = 0;
+    for (const ring of ringsRef.current) ring.collected = false;
     s.camInit = false;
     s.barrelT = 0;
     s.aim.set(0, 0, 1).applyQuaternion(startQ);
@@ -877,6 +884,7 @@ function F16Scene({
         stt.lowPassAcc += 18 * h * (abNow ? 1.5 : 1);
         if (stt.lowPassAcc >= 10) {
           stt.score += 10;
+          trackScore(stt.score);
           stt.lowPassAcc -= 10;
         }
       } else {
@@ -896,6 +904,7 @@ function F16Scene({
           stt.combo++;
           const pts = 100 * Math.min(10, stt.combo);
           stt.score += pts;
+          trackScore(stt.score);
           banner(stt.combo > 1 ? `+${pts} · ×${stt.combo}` : `+${pts}`);
           _v.set(r.x, r.y, r.z);
           for (let p = 0; p < 24; p++) {
@@ -906,6 +915,7 @@ function F16Scene({
       }
       if (allDone) {
         stt.score += 1000;
+        trackScore(stt.score);
         banner("Tur tamam! +1000");
         for (const r of rings) r.collected = false;
       }
@@ -970,8 +980,6 @@ export default function F16({ started }: { started: boolean }) {
   // the 3D tree must not re-render with every HUD update (≈10×/s)
   const dpr = useCanvasDpr();
   const frameloop = useSceneFrameloop();
-  // leaderboard: points earned this visit (lib/sessionScore.ts)
-  useEffect(() => trackScore(hud.score), [hud.score]);
   const scene = useMemo(() => <F16Scene started={started} onHud={setHud} reticle={reticle} />, [started, reticle]);
   return (
     <div className="absolute inset-0">
@@ -1025,7 +1033,7 @@ export default function F16({ started }: { started: boolean }) {
         />
       )}
       {started && !photoMode && !hud.crashed && !locked && (
-        <HudCenter text="Ekrana tıkla, fareyle nişan al: uçak beyaz halkaya döner. Esc ile bırak." />
+        <HudCenter text="Ekrana tıkla, fareyle nişan al: uçak beyaz halkaya döner. Esc ile bırak." belowCompactStats />
       )}
       {started && !photoMode && !hud.crashed && (!touch || !hintGone) && (
         <HudHint text="C: kokpit · halkalar sokak aralarında · binalara dikkat" touchText="Sol başparmak: yana it dön, yukarı it tırman · bırakınca düzelir · sağdaki kol gaz" />
