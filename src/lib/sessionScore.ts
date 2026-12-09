@@ -11,17 +11,15 @@ import { useUserStore } from "./store";
 
 interface Session {
   game: GameSlug;
+  visit: string;
   last: number;
   earned: number;
   reported: number;
   credited: number;
   playMs: number;
-  reportedMs: number;
   playingSince: number;
   beaconPoints: number;
-  beaconMs: number;
   sendingPoints: number;
-  sendingMs: number;
   inFlight: Promise<boolean> | null;
 }
 
@@ -29,7 +27,8 @@ let session: Session | null = null;
 const listeners = new Set<() => void>();
 
 export function beginSession(slug: GameSlug) {
-  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, beaconPoints: 0, beaconMs: 0, sendingPoints: 0, sendingMs: 0, inFlight: null };
+  const visit = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  session = { game: slug, visit, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, playingSince: 0, beaconPoints: 0, sendingPoints: 0, inFlight: null };
   emit();
 }
 
@@ -76,33 +75,27 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     s.playMs += now - s.playingSince;
     s.playingSince = now;
   }
-  const played = s.playMs;
-  const points = Math.round(s.earned - s.reported - s.beaconPoints - s.sendingPoints);
-  const ms = played - s.reportedMs - s.beaconMs - s.sendingMs;
-  if (points <= 0 || ms <= 0) return;
-  const body = JSON.stringify({ game: s.game, points, seconds: ms / 1000, token });
+  const points = Math.round(s.earned);
+  if (points <= Math.max(s.reported, s.beaconPoints, s.sendingPoints) || s.playMs <= 0) return;
+  const body = JSON.stringify({ game: s.game, visit: s.visit, points, seconds: s.playMs / 1000, token });
   if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
-    s.beaconPoints += points;
-    s.beaconMs += ms;
+    s.beaconPoints = points;
     return;
   }
 
-  s.sendingPoints += points;
-  s.sendingMs += ms;
+  s.sendingPoints = points;
   const request = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
     .then(async (response) => {
       if (!response.ok) return false;
       const { added } = await response.json();
       if (!Number.isFinite(added)) return false;
-      s.reported += points;
-      s.reportedMs += ms;
+      s.reported = Math.max(s.reported, points);
       s.credited += added;
       return true;
     })
     .catch(() => false)
     .finally(() => {
-      s.sendingPoints -= points;
-      s.sendingMs -= ms;
+      if (s.sendingPoints === points) s.sendingPoints = 0;
       if (s === session) emit();
     });
   const previous = s.inFlight;
