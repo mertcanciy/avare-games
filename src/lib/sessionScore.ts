@@ -18,6 +18,8 @@ interface Session {
   playMs: number;
   reportedMs: number;
   playingSince: number;
+  beaconPoints: number;
+  beaconMs: number;
   inFlight: Promise<boolean> | null;
 }
 
@@ -25,7 +27,7 @@ let session: Session | null = null;
 const listeners = new Set<() => void>();
 
 export function beginSession(slug: GameSlug) {
-  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, inFlight: null };
+  session = { game: slug, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, reportedMs: 0, playingSince: 0, beaconPoints: 0, beaconMs: 0, inFlight: null };
   emit();
 }
 
@@ -73,11 +75,15 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
     s.playingSince = now;
   }
   const played = s.playMs;
-  const points = Math.round(s.earned - s.reported);
-  const seconds = (played - s.reportedMs) / 1000;
-  if (points <= 0 || seconds <= 0) return;
-  const body = JSON.stringify({ game: s.game, points, seconds, token });
-  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) return;
+  const points = Math.round(s.earned - s.reported - s.beaconPoints);
+  const ms = played - s.reportedMs - s.beaconMs;
+  if (points <= 0 || ms <= 0) return;
+  const body = JSON.stringify({ game: s.game, points, seconds: ms / 1000, token });
+  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
+    s.beaconPoints += points;
+    s.beaconMs += ms;
+    return;
+  }
 
   s.inFlight = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
     .then(async (response) => {
@@ -85,7 +91,7 @@ async function send(s: Session, token: string, beacon: boolean): Promise<void> {
       const { added } = await response.json();
       if (!Number.isFinite(added)) return false;
       s.reported += points;
-      s.reportedMs = played;
+      s.reportedMs += ms;
       s.credited += added;
       return true;
     })
