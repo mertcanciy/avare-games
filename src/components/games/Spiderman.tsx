@@ -79,6 +79,10 @@ const SPRINT = 16;
 /** distance from a wall's plane to the hero's reference point while on it */
 const WALL_R = 0.45;
 const SWING_COLLISION_RADIUS = 0.42;
+const AIR_CONTROL = 8;
+const CHAIN_RECOVERY_TIME = 0.4;
+const CHAIN_RECOVERY_REACHES = [12, 0, -12];
+const CHAIN_RECOVERY_OFFSETS = [18, -18, 0, 32, -32];
 const CRAWL = 5.5;
 const WALL_RUN = 15;
 /** web strand flight speed (m/s): the rope only pulls once it has arrived */
@@ -823,6 +827,43 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
+  const findRecoveryAnchor = (out: THREE.Vector3, heading: number) => {
+    const s = st.current;
+    if (s.onGround || s.inX !== 0 || s.pos.y > SKY_ANCHOR_MAX_Y) return false;
+    _arcPos.copy(s.pos);
+    _arcVel.copy(s.vel);
+    const ax = -Math.sin(s.camYaw) * AIR_CONTROL * s.inY;
+    const az = -Math.cos(s.camYaw) * AIR_CONTROL * s.inY;
+    let blocked = false;
+    for (let i = 0; i < CHAIN_RECOVERY_TIME / SUB; i++) {
+      _arcVel.y -= GRAV * SUB;
+      _arcVel.multiplyScalar(1 - Math.min(0.5, 0.0016 * _arcVel.length() * SUB));
+      _arcVel.x += ax * SUB;
+      _arcVel.z += az * SUB;
+      _arcPos.addScaledVector(_arcVel, SUB);
+      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) return false;
+    const dx = -Math.sin(heading);
+    const dz = -Math.cos(heading);
+    const lim = city.bounds.max - 25;
+    const side = s.lastHand === 1 ? -1 : 1;
+    for (const reach of CHAIN_RECOVERY_REACHES) {
+      for (const offset of CHAIN_RECOVERY_OFFSETS) {
+        out.set(
+          THREE.MathUtils.clamp(s.pos.x + dx * reach - dz * offset * side, -lim, lim),
+          s.pos.y + COM_H + 38,
+          THREE.MathUtils.clamp(s.pos.z + dz * reach + dx * offset * side, -lim, lim)
+        );
+        if (!swingPathBlocked(out.x, out.y, out.z, dx, dz, SWING_COLLISION_RADIUS)) return true;
+      }
+    }
+    return false;
+  };
+
   const attachWeb = (looking: boolean) => {
     const s = st.current;
     const hv = Math.hypot(s.vel.x, s.vel.z);
@@ -835,8 +876,13 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.65 : 0.85);
     }
     const anchor = new THREE.Vector3();
-    if (!findAnchor(anchor, _anchorN, heading, WALL_R + 0.3) &&
-      (s.chainYaw === null || s.chainWait < 0.3 || !findAnchor(anchor, _anchorN, heading, SWING_COLLISION_RADIUS))) return;
+    if (!findAnchor(anchor, _anchorN, heading, WALL_R + 0.3)) {
+      if (s.chainYaw === null) return;
+      if (s.chainWait < 0.3 || !findAnchor(anchor, _anchorN, heading, SWING_COLLISION_RADIUS)) {
+        if (!findRecoveryAnchor(anchor, heading)) return;
+        _anchorN.set(0, 0, 0);
+      }
+    }
     s.chainYaw = null;
     _com.copy(s.pos).setY(s.pos.y + COM_H);
     const dist = _com.distanceTo(anchor);
@@ -1691,7 +1737,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           if (s.wings) stepGlide(h, hv, carve);
           else {
             // air control
-            s.vel.addScaledVector(_wish, 8 * h);
+            s.vel.addScaledVector(_wish, AIR_CONTROL * h);
             if (sprint) {
               // dive: trade height for speed
               s.vel.y -= 20 * h;
