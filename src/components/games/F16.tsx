@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame } from "@react-three/fiber";
-import City from "./shared/City";
-import { generateCity, aabbCollide, type Building } from "./shared/cityGen";
+import { aabbCollide, type Building } from "./shared/cityGen";
 import { WorldAtmosphere, WorldEffects, CANVAS_GL, CANVAS_RESIZE, PRESETS, useCanvasDpr, useSceneFrameloop } from "./shared/World";
 import { useKeys, makeEdge } from "./shared/useKeys";
 import { usePointerLook } from "./shared/usePointerLook";
@@ -16,6 +15,8 @@ import { HudStack, HudStat, HudCenter, HudBanner, HudModal, HudBar, HudHint, Hud
 import Jet, { makeJetControls } from "./f16/Jet";
 import Cockpit, { EYE, makeHudData } from "./f16/Cockpit";
 import Explosion, { type ExplosionHandle } from "./f16/Explosion";
+import FlightCity from "./f16/FlightCity";
+import { COURSE_GRID, createFlightCity } from "./f16/city";
 import { Ribbon } from "./f16/Ribbon";
 import { WINGTIP, zs } from "./f16/jetGeometry";
 import { getGame } from "@/lib/games";
@@ -222,12 +223,13 @@ function readPhoto(): PhotoOpts | null {
 }
 
 /** Rings along a rectangular loop of streets, at canyon altitude. */
-function makeRingRoute(city: ReturnType<typeof generateCity>) {
-  const half = city.size / 2;
-  const cell = city.blockSize + city.roadWidth;
-  const road = (i: number) => -half + city.roadWidth / 2 + i * cell;
+function makeRingRoute() {
+  const { blocks, blockSize, roadWidth } = COURSE_GRID;
+  const half = (blocks * blockSize + (blocks + 1) * roadWidth) / 2;
+  const cell = blockSize + roadWidth;
+  const road = (i: number) => -half + roadWidth / 2 + i * cell;
   const a = road(3);
-  const b = road(city.blocks - 3);
+  const b = road(blocks - 3);
   const corners = [
     [a, a],
     [b, a],
@@ -265,21 +267,10 @@ function F16Scene({
   warningRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const photo = useMemo(() => readPhoto(), []);
-  const city = useMemo(
-    () => generateCity({
-      blocks: 16,
-      blockSize: 70,
-      roadWidth: 26,
-      seed: 11,
-      maxHeight: 175,
-      towerChance: 0.2,
-      skyline: false,
-    }),
-    []
-  );
-  const returnBoundary = city.bounds.max + RETURN_MARGIN;
+  const city = useMemo(() => createFlightCity(), []);
+  const returnBoundary = city.half + RETURN_MARGIN;
   const distanceToEdge = (pos: THREE.Vector3) => returnBoundary - Math.max(Math.abs(pos.x), Math.abs(pos.z));
-  const route = useMemo(() => makeRingRoute(city), [city]);
+  const route = useMemo(() => makeRingRoute(), []);
   const ringsRef = useRef<RingData[]>(route.rings);
 
   const keys = useKeys();
@@ -512,19 +503,7 @@ function F16Scene({
     }
 
     // ---- broad phase: buildings near the jet (once per frame) ----
-    cand.length = 0;
-    {
-      const px = s.pos.x;
-      const pz = s.pos.z;
-      const py = s.pos.y;
-      const bl = city.buildings;
-      for (let i = 0; i < bl.length; i++) {
-        const b = bl[i];
-        if (b.h < py - 40 || b.y0 > py + 40) continue;
-        if (Math.abs(b.x - px) > b.w / 2 + 80 || Math.abs(b.z - pz) > b.d / 2 + 80) continue;
-        cand.push(b);
-      }
-    }
+    city.nearbyBuildings(s.pos.x, s.pos.y, s.pos.z, cand);
 
     const ph = photoRef.current;
     if (ph) {
@@ -962,7 +941,7 @@ function F16Scene({
   return (
     <>
       <WorldAtmosphere preset={PRESET} focus={focus} shadowSize={250} />
-      <City city={city} night={night} outskirtFields />
+      <FlightCity city={city} night={night} />
       <group ref={jet}>
         <Jet controls={controls} />
         <Cockpit data={hudData} active={controls} />
