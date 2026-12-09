@@ -1720,7 +1720,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     // (a stick turn takes over from a recent camera drag)
     const touchIdle = touch && (stickTurn !== 0 || now - lastLook.current > 1400);
     const manual = lockedRef.current && !touchIdle;
-    const looking = manual && now - lastLook.current < 700;
+    const looking = manual && (!touch || now - lastLook.current < 700);
     if (lockedRef.current) {
       if (!s.wasLocked) s.yawOffset = s.camYaw - yaw.current;
       s.camYaw = yaw.current + s.yawOffset;
