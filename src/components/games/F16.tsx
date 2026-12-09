@@ -389,6 +389,15 @@ function F16Scene({
     s.bannerT = 0;
     s.camInit = false;
     s.barrelT = 0;
+    s.stickX = 0;
+    s.stickY = 0;
+    s.yawIn = 0;
+    s.lastBank = 0;
+    s.lastPitch = 0;
+    s.lastRollErr = 0;
+    s.lastPitchErr = 0;
+    s.lastLookYaw = lookYaw.current;
+    s.lastLookPitch = lookPitch.current;
     s.aim.set(0, 0, 1).applyQuaternion(startQ);
     clearTrails();
   };
