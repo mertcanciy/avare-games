@@ -42,6 +42,7 @@ const MAX_SPEED = 52;
 const SWING_CRUISE = 36;
 const SWING_DRAG_START = 26;
 const ANCHOR_TURN_MEMORY = 0.4;
+const ANCHOR_TRAVEL_MIN_SPEED = 1;
 /** pump: tangential push at the bottom of the arc while the player pushes forward (m/s²) */
 const PUMP = 12;
 /** rope reel-in rate towards the safe length (m/s) */
@@ -660,6 +661,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     inX: 0,
     anchorTurn: 0,
     anchorTurnTime: 0,
+    anchorTravelX: 0,
+    anchorTravelZ: 0,
     inY: 0,
     zipCool: 0,
     /** a web needs a fresh press (after a wall jump / zip) */
@@ -910,17 +913,36 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const _anchorN = useMemo(() => new THREE.Vector3(), []);
 
+  const clearAnchorSteering = () => {
+    const s = st.current;
+    s.anchorTurnTime = 0;
+    s.anchorTravelX = s.anchorTravelZ = 0;
+  };
+
+  const updateAnchorTravel = () => {
+    const s = st.current;
+    const { x, z } = s.vel;
+    if (x * x + z * z < ANCHOR_TRAVEL_MIN_SPEED ** 2) return;
+    // A reversal swaps left and right; keep a remembered turn on the same world side.
+    if (s.anchorTurnTime > 0 && x * s.anchorTravelX + z * s.anchorTravelZ < 0) {
+      s.anchorTurn = -s.anchorTurn;
+    }
+    s.anchorTravelX = x;
+    s.anchorTravelZ = z;
+  };
+
   const turnRelativeToTravel = (turn: number) => {
-    const { camYaw, web, vel, wings } = st.current;
+    const { camYaw, web, anchorTravelX, anchorTravelZ, wings, onGround } = st.current;
+    if (!anchorTravelX && !anchorTravelZ) return onGround ? turn : 0;
     if (!turn || wings || (touch && virtualStick.active)) return turn;
-    if (vel.x * vel.x + vel.z * vel.z < 1) return turn;
     const dx = web ? web.dx : -Math.sin(camYaw);
     const dz = web ? web.dz : -Math.cos(camYaw);
-    return Math.sign(vel.x * dx + vel.z * dz) * turn;
+    return Math.sign(anchorTravelX * dx + anchorTravelZ * dz) * turn;
   };
 
   const rememberAnchorTurn = (turn: number, h: number) => {
     const s = st.current;
+    updateAnchorTravel();
     const side = turnRelativeToTravel(turn);
     if (side) {
       s.anchorTurn = Math.sign(side);
@@ -930,14 +952,17 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
     const s = st.current;
+    updateAnchorTravel();
     const hv = Math.hypot(s.vel.x, s.vel.z);
     const turn = turnRelativeToTravel(steeringTurn(lateralInput(k), touch)) ||
       (!s.onGround && !recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
     let heading = s.camYaw;
-    if (hv > 6) {
+    if (turn && (s.anchorTravelX || s.anchorTravelZ)) {
+      heading = Math.atan2(-s.anchorTravelX, -s.anchorTravelZ);
+    } else if (hv > 6) {
       const velocityYaw = Math.atan2(-s.vel.x, -s.vel.z);
       const diff = velocityYaw - heading;
-      heading = turn ? velocityYaw : heading + Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
+      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
     }
     if (!looking && turn === 0) {
       const lane = Math.round(heading / (Math.PI / 2)) * Math.PI / 2;
@@ -1218,7 +1243,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.styleChain = 0;
     s.visOff.set(0, 0, 0);
     s.camYaw = spawn.yaw;
-    s.anchorTurnTime = 0;
+    clearAnchorSteering();
     s.camFollowReturn = false;
     s.wasManualLook = false;
     s.camSwing = 0;
@@ -1626,7 +1651,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
 
     if (s.wall) {
-      s.anchorTurnTime = 0;
+      clearAnchorSteering();
       stepWall(h, sprint);
       collectRings();
       return;
@@ -1634,7 +1659,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
     const w = s.web;
     if (s.zip) {
-      s.anchorTurnTime = 0;
+      clearAnchorSteering();
       stepZip(h);
       if (!s.zip && (s.wall || s.onGround)) {
         collectRings();
@@ -1644,7 +1669,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       const gy = groundHeightAt(s.pos.x, s.pos.z, s.pos.y, solids.near(s.pos.x, s.pos.z));
       const grounded = !s.web && s.pos.y <= gy + 0.03 && s.vel.y <= 0.5;
       if (grounded) {
-        s.anchorTurnTime = 0;
+        clearAnchorSteering();
         // charging a jump: plant the feet
         const target = _tmp.copy(_wish).multiplyScalar(s.chargeT >= 0 ? 0 : sprint ? SPRINT : RUN);
         const a = 1 - Math.exp(-14 * h);
