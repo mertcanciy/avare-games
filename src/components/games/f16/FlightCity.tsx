@@ -67,6 +67,47 @@ function fieldTexture() {
   return map;
 }
 
+function fieldGeometry(half: number) {
+  const extent = 6000;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  // Outer and inner quads share the city edge without putting fields beneath the water.
+  for (const r of [extent, half]) {
+    for (const [x, z] of [[-r, -r], [r, -r], [r, r], [-r, r]]) {
+      positions.push(x, 0, z);
+      uvs.push(x / (extent * 2) + 0.5, 0.5 - z / (extent * 2));
+    }
+  }
+  const indices: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const next = (i + 1) % 4;
+    indices.push(i, i + 4, next, next, i + 4, next + 4);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function canalGeometry(city: FlightCityData) {
+  const edges = [-city.half];
+  for (const bridge of city.bridges) edges.push(bridge.z - bridge.d / 2, bridge.z + bridge.d / 2);
+  edges.push(city.half);
+  const geometry = new THREE.PlaneGeometry(city.canal.width, city.half * 2, 1, edges.length - 1);
+  const position = geometry.attributes.position;
+  for (let i = 0; i < edges.length; i++) {
+    position.setY(2 * i, -edges[i]);
+    position.setY(2 * i + 1, -edges[i]);
+  }
+  // Keep the spans between bridge decks, with no depth overlap beneath a deck.
+  geometry.setIndex(Array.from(geometry.index!.array).filter((_, i) => Math.floor(i / 6) % 2 === 0));
+  geometry.rotateX(groundNormal);
+  geometry.translate(city.canal.x, 0, 0);
+  return geometry;
+}
+
 function makeCityMeshes(city: FlightCityData, night: number) {
   const { half, canal, chunks, blockSize, roadWidth } = city;
   const root = new THREE.Group();
@@ -94,28 +135,30 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     depthWrite: false,
   });
 
-  function ground(x: number, w: number, y: number, material: THREE.Material, d = half * 2) {
+  function ground(x: number, w: number) {
+    const d = half * 2;
     const geo = plane.clone();
     const uv = geo.attributes.uv;
-    if (material === roads) {
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, x + (uv.getX(i) - 0.5) * w, uv.getY(i) * d);
-    }
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.position.set(x, y, 0);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, x + (uv.getX(i) - 0.5) * w, uv.getY(i) * d);
+    const mesh = new THREE.Mesh(geo, roads);
+    mesh.position.x = x;
     mesh.rotation.x = groundNormal;
     mesh.scale.set(w, d, 1);
-    mesh.receiveShadow = material === roads;
+    mesh.receiveShadow = true;
     root.add(mesh);
     return geo;
   }
 
   const left = canal.x - canal.width / 2;
   const right = canal.x + canal.width / 2;
+  const fieldGeo = fieldGeometry(half);
+  const waterGeo = canalGeometry(city);
+  root.add(new THREE.Mesh(fieldGeo, outside), new THREE.Mesh(waterGeo, water));
   const groundGeos = [
-    ground(0, 12000, -0.14, outside, 12000),
-    ground((left - half) / 2, left + half, 0, roads),
-    ground((right + half) / 2, half - right, 0, roads),
-    ground(canal.x, canal.width, -0.05, water),
+    fieldGeo,
+    waterGeo,
+    ground((left - half) / 2, left + half),
+    ground((right + half) / 2, half - right),
   ];
 
   function append(group: THREE.Group, entry: Batch, casts = false, receives = true) {
@@ -134,6 +177,16 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   }
 
   append(root, slabs(city.bridges, 0.45, -0.44));
+  const surfaces = chunks.flatMap(chunk => [
+    ...chunk.tiles.map(t => ({ ...t, height: 0.18 })),
+    ...chunk.greens.map(t => ({ ...t, height: 0.26 })),
+  ]);
+  append(root, batch("City parcels", plane, hardscape, surfaces, (t, o) => {
+    o.position.set(t.x, t.height, t.z);
+    o.rotation.x = groundNormal;
+    o.scale.set(t.w, t.d, 1);
+  }, (t, c) => c.set(t.color)));
+
   const nearDetails: { x: number; z: number; meshes: THREE.InstancedMesh[] }[] = [];
   for (const chunk of chunks) {
     const group = new THREE.Group();
@@ -151,16 +204,6 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       entry.disposeGeometry = true;
       append(group, entry, true);
     }
-
-    const surfaces = [
-      ...chunk.tiles.map(t => ({ ...t, height: 0.18 })),
-      ...chunk.greens.map(t => ({ ...t, height: 0.26 })),
-    ];
-    if (surfaces.length) append(group, batch("City parcels", plane, hardscape, surfaces, (t, o) => {
-      o.position.set(t.x, t.height, t.z);
-      o.rotation.x = groundNormal;
-      o.scale.set(t.w, t.d, 1);
-    }, (t, c) => c.set(t.color)));
 
     const details: THREE.InstancedMesh[] = [];
     if (chunk.marks.length) details.push(append(group, batch("City road markings", plane, marking, chunk.marks, (m, o) => {
