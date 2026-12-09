@@ -829,7 +829,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const findRecoveryAnchor = (out: THREE.Vector3, heading: number) => {
     const s = st.current;
-    if (s.onGround || s.inX !== 0 || s.pos.y > SKY_ANCHOR_MAX_Y) return false;
+    const turn = touch && virtualStick.active ? touchTurn(s.inX) : s.inX;
+    if (s.onGround || turn !== 0 || s.pos.y > SKY_ANCHOR_MAX_Y) return false;
     _arcPos.copy(s.pos);
     _arcVel.copy(s.vel);
     const ax = -Math.sin(s.camYaw) * AIR_CONTROL * s.inY;
