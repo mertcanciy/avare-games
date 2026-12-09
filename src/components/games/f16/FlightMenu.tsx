@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { Crosshair, Gamepad2, Play } from "lucide-react";
-import { useLoginDialog } from "@/lib/store";
+import { useLoginDialog, useMusicStore } from "@/lib/store";
 import { PLANES, PLANE_IDS, PREVIEW_CAMERAS, type PlaneId, type PreviewCamera } from "./planes";
 
 const STAT_LABELS = ["Hız", "Manevra", "Denge"] as const;
@@ -33,6 +33,8 @@ export default function FlightMenu({
   const planes = useRef<HTMLDivElement>(null);
   const help = useRef<HTMLDetailsElement>(null);
   const loginOpen = useLoginDialog((state) => state.open);
+  const songOpen = useMusicStore((state) => state.open);
+  const avoidSongDock = !!songToggle && !songOpen;
 
   useEffect(() => {
     if (!keyboardEnabled || loginOpen) return;
@@ -61,7 +63,7 @@ export default function FlightMenu({
   return (
     <section aria-label="Uçak seçimi" className="pointer-events-none absolute inset-0 z-30 text-white">
       <div className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-slate-950/70 to-transparent" />
-      <div className="absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] mx-auto flex w-fit flex-wrap items-center justify-center gap-1.5 px-2 min-[800px]:inset-x-auto min-[800px]:right-[max(1rem,env(safe-area-inset-right))] min-[800px]:top-4 short:top-2.5 short:right-[max(0.65rem,env(safe-area-inset-right))] short:left-auto">
+      <div className={`absolute inset-x-0 top-[max(4rem,env(safe-area-inset-top))] mx-auto flex w-fit flex-wrap items-center justify-center gap-1.5 px-2 min-[800px]:inset-x-auto min-[800px]:top-4 short:top-2.5 ${songOpen ? "min-[800px]:left-48 min-[800px]:max-w-[calc(100%_-_36rem)] min-[800px]:justify-start" : "min-[800px]:right-[max(1rem,env(safe-area-inset-right))] short:right-[max(0.65rem,env(safe-area-inset-right))] short:left-auto"}`}>
         <div data-camera-choices className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-white/20 bg-slate-950/90 p-1 shadow-lg" role="group" aria-label="Kamera açıları">
           <Crosshair aria-hidden className="mx-1 hidden size-3.5 text-sky-300 sm:block" />
           {PREVIEW_CAMERAS.map(({ id, label }) => (
@@ -95,7 +97,7 @@ export default function FlightMenu({
         )}
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950 via-slate-950/75 to-transparent px-[max(0.65rem,env(safe-area-inset-left))] pt-12 pb-[max(0.75rem,env(safe-area-inset-bottom))] short:pt-7">
+      <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-slate-950 via-slate-950/75 to-transparent px-[max(0.65rem,env(safe-area-inset-left))] pt-12 short:pt-7 ${avoidSongDock ? "pb-20 min-[1050px]:pr-64 min-[1050px]:pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}>
         <div className="mx-auto flex max-w-5xl flex-col items-stretch gap-2 md:flex-row md:items-end short:flex-row short:items-end">
           <div className="flex-1">
             <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] font-bold tracking-widest text-sky-200 uppercase short:hidden">
