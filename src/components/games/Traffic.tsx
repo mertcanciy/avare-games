@@ -229,6 +229,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     const inX = virtualSteer.active
       ? virtualSteer.value
       : (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
+    const brake = k.has("KeyS") || k.has("ArrowDown") || k.has("Space");
 
     if (started) {
       s.acc += dt;
@@ -320,7 +321,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     if (beamMat.current) beamMat.current.opacity = 0.12 + hb * 0.2;
 
     // camera: driver's eye, with road-feel shake and lean into lane changes
-    const nitro = (k.has("ShiftLeft") || k.has("ShiftRight")) && s.nitro > 0.02 && started;
+    const nitro = !brake && (k.has("ShiftLeft") || k.has("ShiftRight")) && s.nitro > 0.02 && started;
     const rough = Math.min(0.012, s.speed * 0.00018) + s.shake * 0.06 + (nitro ? 0.006 : 0);
     cam.position.set(
       s.px - 0.36 + Math.sin(s.t * 31) * rough,
@@ -536,12 +537,11 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       const stt = st.current;
       const nitroOn = (k.has("ShiftLeft") || k.has("ShiftRight")) && stt.nitro > 0.02;
       const gas = k.has("KeyW") || k.has("ArrowUp");
-      const brake = k.has("KeyS") || k.has("ArrowDown") || k.has("Space");
-      if (nitroOn) {
+      if (brake) stt.speed = Math.max(0, stt.speed - 30 * h);
+      else if (nitroOn) {
         stt.speed = Math.min(MAX_SPEED * 1.15, stt.speed + 28 * h);
         stt.nitro = Math.max(0, stt.nitro - 0.35 * h);
       } else if (gas) stt.speed = Math.min(MAX_SPEED, stt.speed + 16 * h * (1 - stt.speed / (MAX_SPEED * 1.2)));
-      else if (brake) stt.speed = Math.max(0, stt.speed - 30 * h);
       else stt.speed = Math.max(0, stt.speed - 3 * h);
       if (stt.crashT > 0.8) stt.speed = Math.min(stt.speed, 14);
 
@@ -646,6 +646,7 @@ export default function Traffic({ started }: { started: boolean }) {
       {hud.crashed && <HudModal title="Çarptın!" accent="#e11d48" lines={["Kombo sıfırlandı, hız düştü"]} tone="danger" />}
       {showHint && (
         <HudCenter
+          belowCompactStats
           text="W: gaz · A/D: şerit · Shift: nitro · F: selektör · H: korna · Arabalara yakın geç, çarpma!"
           touchText="Gaz pedalına bas, direksiyonla arabaların dibinden geç"
         />

@@ -223,7 +223,7 @@ export const TOUCH_HELP: Record<GameSlug, string[]> = {
   ],
 };
 
-export default function TouchControls({ slug }: { slug: GameSlug }) {
+export default function TouchControls({ slug, active }: { slug: GameSlug; active: boolean }) {
   const layout = LAYOUTS[slug];
   const autoGas = useTouchPrefs((s) => s.driftAutoGas);
   const setAutoGas = useTouchPrefs((s) => s.setDriftAutoGas);
@@ -237,17 +237,17 @@ export default function TouchControls({ slug }: { slug: GameSlug }) {
   }, []);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 select-none" style={SIZE_VARS}>
+    <div className="pointer-events-none absolute inset-0 z-20 select-none" style={SIZE_VARS} hidden={!active}>
       {/* left thumb */}
-      {layout.left.kind === "stick" && <Stick keys={layout.left.keys} label={layout.left.label} rimMode={layout.left.rim} />}
-      {layout.left.kind === "wheel" && <SteeringWheel />}
+      {active && layout.left.kind === "stick" && <Stick keys={layout.left.keys} label={layout.left.label} rimMode={layout.left.rim} />}
+      {active && layout.left.kind === "wheel" && <SteeringWheel />}
 
       {/* right thumb (a new cluster when the layout switches, so nothing stays pressed) */}
-      {layout.lever && <ThrottleLever />}
-      <Cluster key={right === DRIFT_AUTO_GAS ? "auto" : "manual"} items={right.items} width={right.width} height={right.height} right={right.right} />
+      {layout.lever && <ThrottleLever active={active} />}
+      {active && <Cluster key={right === DRIFT_AUTO_GAS ? "auto" : "manual"} items={right.items} width={right.width} height={right.height} right={right.right} />}
 
       {/* top chips (below the back button; an icon column in portrait) */}
-      {layout.top && (
+      {active && layout.top && (
         <div className="absolute left-[max(1rem,env(safe-area-inset-left))] top-[4.25rem] flex gap-2 short:left-[max(0.75rem,env(safe-area-inset-left))] short:top-[3.25rem] narrow:top-[3.5rem] narrow:flex-col">
           {layout.top.map((b) => (
             <Chip key={b.code} btn={b} />

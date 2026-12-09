@@ -1,79 +1,132 @@
 "use client";
 
-/*
- * Points earned in one visit to a game, added to the leaderboard when the
- * player leaves (and on pause / app to background, so a killed tab doesn't
- * lose them). The games only report their HUD score: a drop (F-16 crash, R)
- * starts a new run, so earned = the sum of the score's increases.
- */
 import { GameSlug } from "./games";
+import { isGameSlug } from "./scores";
 import { useUserStore } from "./store";
 
-let game: GameSlug | null = null;
-let last = 0;
-let earned = 0;
-let reported = 0;
-let playMs = 0;
-let reportedMs = 0;
-let playingSince = 0;
+interface Batch {
+  game: GameSlug;
+  batch: string;
+  points: number;
+  seconds: number;
+}
+
+interface Session {
+  game: GameSlug;
+  player: string | null;
+  last: number;
+  points: number;
+  credited: number;
+  playMs: number;
+  playingSince: number | null;
+  pending: Set<string>;
+}
+
+let session: Session | null = null;
 const listeners = new Set<() => void>();
+const pending = new Map<string, Batch>();
+const inFlight = new Map<string, Promise<void>>();
 
-export function beginSession(slug: GameSlug) {
-  game = slug;
-  last = earned = reported = playMs = reportedMs = playingSince = 0;
+export function beginSession(game: GameSlug) {
+  session = { game, player: null, last: 0, points: 0, credited: 0, playMs: 0, playingSince: null, pending: new Set() };
   emit();
 }
 
-/** The game's current score (called when its HUD changes). */
 export function trackScore(score: number) {
-  if (!game || !Number.isFinite(score)) return;
-  earned += score >= last ? score - last : score;
-  last = score;
+  if (!session || !Number.isFinite(score)) return;
+  session.points += score >= session.last ? score - session.last : score;
+  session.last = score;
   emit();
 }
 
-/** Only time actually playing counts toward what the server accepts. */
 export function setPlaying(on: boolean) {
+  if (!session) return;
+  if (on && !session.player) session.player = useUserStore.getState().user?.id ?? null;
   const now = performance.now();
-  if (on && !playingSince) playingSince = now;
-  if (!on && playingSince) {
-    playMs += now - playingSince;
-    playingSince = 0;
+  if (session.playingSince !== null) session.playMs += now - session.playingSince;
+  session.playingSince = on ? now : null;
+}
+
+export function sessionPendingPoints() {
+  if (!session) return 0;
+  let points = session.points;
+  for (const key of session.pending) points += pending.get(key)?.points ?? 0;
+  return Math.round(points);
+}
+
+export function sessionCreditedPoints() {
+  return session?.credited ?? 0;
+}
+
+function restore(prefix: string) {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix) || pending.has(key)) continue;
+      const value = JSON.parse(localStorage.getItem(key) ?? "null") as Batch | null;
+      if (value && key === prefix + value.batch && /^[a-f0-9]{32}$/.test(value.batch)
+        && isGameSlug(value.game) && Number.isSafeInteger(value.points) && value.points > 0
+        && Number.isFinite(value.seconds) && value.seconds > 0) pending.set(key, value);
+    }
+  } catch {
+    // In-memory uploads still work when storage is unavailable.
   }
 }
 
-export function sessionPoints() {
-  return Math.round(earned);
-}
-
-/** Sends the points not reported yet. `beacon`: the page is going away. */
-export function flushScore(beacon = false): Promise<void> {
-  const token = useUserStore.getState().user?.token;
-  if (!game || !token) return Promise.resolve();
-  if (playingSince) {
-    const now = performance.now();
-    playMs += now - playingSince;
-    playingSince = now;
+export async function flushScore(beacon = false) {
+  const user = useUserStore.getState().user;
+  if (!user) return;
+  const prefix = `saygimdan-score:${user.id}:`;
+  const current = session;
+  if (current?.player === user.id) {
+    setPlaying(current.playingSince !== null);
+    const points = Math.round(current.points);
+    if (points > 0 && current.playMs > 0) {
+      const batch = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      const value = { game: current.game, batch, points, seconds: current.playMs / 1000 };
+      const key = prefix + batch;
+      pending.set(key, value);
+      current.pending.add(key);
+      current.points -= points;
+      current.playMs = 0;
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Fall back to the in-memory queue.
+      }
+    }
   }
-  const points = Math.round(earned - reported);
-  const seconds = (playMs - reportedMs) / 1000;
-  if (points <= 0 || seconds <= 0) return Promise.resolve();
-  reported += points;
-  reportedMs = playMs;
-  const body = JSON.stringify({ game, points, seconds, token });
-  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
-    return Promise.resolve();
+  restore(prefix);
+  const uploads: Promise<void>[] = [];
+  for (const [key, batch] of pending) {
+    if (!key.startsWith(prefix)) continue;
+    const body = JSON.stringify({ ...batch, token: user.token });
+    if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) continue;
+    let upload = inFlight.get(key);
+    if (!upload) {
+      upload = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const { added } = await response.json();
+          if (!Number.isFinite(added)) return;
+          pending.delete(key);
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            // A replay remains safe if removal fails.
+          }
+          if (session?.pending.delete(key)) {
+            session.credited += added;
+            emit();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight.delete(key); });
+      inFlight.set(key, upload);
+    }
+    uploads.push(upload);
   }
-  return fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
-    .then((r) => {
-      if (!r.ok && r.status !== 401) throw new Error(String(r.status));
-    })
-    .catch(() => {
-      // try again with the next flush
-      reported -= points;
-      reportedMs -= seconds * 1000;
-    })
-    .finally(emit);
+  await Promise.all(uploads);
 }
 
 export function subscribeSession(cb: () => void) {
