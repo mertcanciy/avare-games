@@ -1,21 +1,20 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { SiteNav, Pill } from "@/components/site/Chrome";
 import { NavAccount, NavLeaderboard } from "@/components/site/Account";
 import { LeaderboardPanel } from "@/components/site/Leaderboard";
 import { isGameSlug } from "@/lib/scores";
 import { useHydrated, useLoginDialog, useUserStore } from "@/lib/store";
 
-const noop = () => () => {};
-/** ?oyun=drift opens that game's tab (links from a game's start screen). */
-const initialBoard = () => {
-  const g = new URLSearchParams(window.location.search).get("oyun");
-  return isGameSlug(g) ? g : "all";
-};
+function LinkedLeaderboardPanel() {
+  const game = useSearchParams().get("oyun");
+  const board = isGameSlug(game) ? game : "all";
+  return <LeaderboardPanel key={board} initial={board} limit={100} />;
+}
 
 export default function LeaderboardPage() {
-  const board = useSyncExternalStore(noop, initialBoard, () => null);
   const hydrated = useHydrated();
   const user = useUserStore((s) => s.user);
   const showLogin = useLoginDialog((s) => s.show);
@@ -41,7 +40,11 @@ export default function LeaderboardPage() {
             </Pill>
           </div>
         )}
-        <div className="mt-12 narrow:mt-9">{board && <LeaderboardPanel initial={board} limit={100} />}</div>
+        <div className="mt-12 narrow:mt-9">
+          <Suspense fallback={null}>
+            <LinkedLeaderboardPanel />
+          </Suspense>
+        </div>
       </main>
     </>
   );
