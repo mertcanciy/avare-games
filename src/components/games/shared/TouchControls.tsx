@@ -10,7 +10,7 @@
 // clusters), the steering wheel, the floating stick and the throttle lever.
 
 import { useEffect } from "react";
-import { ChevronsDown, ChevronsUp, CircleParking, Feather, Flame, Footprints, Lightbulb, Megaphone, MoveUpRight, Rotate3d, RotateCcw, Sparkles, SwitchCamera, Zap } from "lucide-react";
+import { ChevronsDown, ChevronsUp, CircleParking, Feather, Flame, Footprints, Lightbulb, Megaphone, MoveUpRight, Palette, Rotate3d, RotateCcw, Sparkles, SwitchCamera, Zap } from "lucide-react";
 import type { GameSlug } from "@/lib/games";
 import { releaseAllVirtual, virtualKeys, virtualSteer, virtualStick, virtualThrottle } from "./input";
 import { useTouchPrefs } from "./touchPrefs";
@@ -147,9 +147,14 @@ const LAYOUTS: Record<GameSlug, Layout> = {
   },
   drift: {
     left: { kind: "wheel" },
-    right: pedals(BRAKE, [], [{ btn: HANDBRAKE, size: A }]),
+    right: pedals(
+      BRAKE,
+      [{ btn: { code: "ShiftLeft", label: "Nitro", icon: Flame }, size: B }],
+      [{ btn: HANDBRAKE, size: A }]
+    ),
     top: [
       { code: "KeyC", label: "Kamera", icon: SwitchCamera, tap: true },
+      { code: "KeyV", label: "Stil", icon: Palette, tap: true },
       { code: "KeyR", label: "Son kapı", icon: RotateCcw, tap: true },
     ],
     autoGasToggle: true,
@@ -182,14 +187,15 @@ const LAYOUTS: Record<GameSlug, Layout> = {
   },
 };
 
-/** Drift with automatic gas: the handbrake takes the gas pedal's corner, the brake stays beside it. */
+/** Drift with automatic gas: handbrake in the corner, Nitro above it, brake beside it. */
 const DRIFT_AUTO_GAS: Layout["right"] = {
   items: [
     { btn: HANDBRAKE, shape: "round", tone: "primary", w: A, h: A, right: "0px", bottom: "0px" },
+    { btn: { code: "ShiftLeft", label: "Nitro", icon: Flame }, shape: "round", w: B, h: B, right: centerIn(A, B), bottom: `calc(${A} + ${GAP})` },
     { btn: BRAKE, shape: "pedal", w: PW, h: BRAKE_H, right: `calc(${A} + ${GAP})`, bottom: "0px" },
   ],
   width: `calc(${A} + ${GAP} + ${PW})`,
-  height: `max(${A}, ${BRAKE_H})`,
+  height: `calc(${A} + ${GAP} + ${B})`,
 };
 
 /** Help lines shown on the start sheet when playing by touch. */
@@ -209,7 +215,8 @@ export const TOUCH_HELP: Record<GameSlug, string[]> = {
   drift: [
     "Direksiyona dokun, parmağını sağa sola kaydır",
     "Gaz otomatik; üstteki Oto gaz'ı kapatırsan gaz pedalı gelir",
-    "Hızlıyken el frenine dokun ve direksiyonu kır: drift. Düzelmek için ters direksiyon ya da fren",
+    "Hızlıyken el frenine dokun ve direksiyonu kır: drift. Drift yaptıkça N2O dolar",
+    "Nitro düğmesiyle viraj çıkışlarında fırlayıp çık; Stil ile araç rengi ve neon değiştir",
   ],
   f16: [
     "Sol başparmak: yana it uçak yatıp döner, yukarı / aşağı it tırmanır / alçalır; bırakınca düzelir",

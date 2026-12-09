@@ -45,7 +45,7 @@ export function nameKey(name: string): string {
  */
 export const MAX_POINTS_PER_SEC: Record<GameSlug, number> = {
   spiderman: 1500,
-  drift: 1500,
+  drift: 2200,
   f16: 1500,
   traffic: 8000,
 };
