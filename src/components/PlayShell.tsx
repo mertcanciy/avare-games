@@ -75,15 +75,22 @@ export default function PlayShell({ game }: { game: GameInfo }) {
   }, [game.slug]);
 
   useEffect(() => {
+    if (hydrated && user?.id) void flushScore().then(refreshBoards);
+  }, [hydrated, user?.id]);
+
+  useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === "hidden") void flushScore();
     };
     const onPageHide = (event: PageTransitionEvent) => void flushScore(!event.persisted);
+    const onOnline = () => void flushScore().then(refreshBoards);
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("online", onOnline);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
 

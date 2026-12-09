@@ -1,129 +1,132 @@
 "use client";
 
-/*
- * Points earned in one visit to a game, added to the leaderboard when the
- * player leaves (and on pause / app to background, so a killed tab doesn't
- * lose them). The games only report their HUD score: a drop (F-16 crash, R)
- * starts a new run, so earned = the sum of the score's increases.
- */
 import { GameSlug } from "./games";
-import { SCORE_VISIT_MS } from "./scores";
+import { isGameSlug } from "./scores";
 import { useUserStore } from "./store";
+
+interface Batch {
+  game: GameSlug;
+  batch: string;
+  points: number;
+  seconds: number;
+}
 
 interface Session {
   game: GameSlug;
-  visit: string;
-  visitStarted: number;
-  visitPoints: number;
-  visitPlayMs: number;
-  attemptedPoints: number;
-  attemptedPlayMs: number;
+  player: string | null;
   last: number;
-  earned: number;
-  reported: number;
+  points: number;
   credited: number;
   playMs: number;
-  playingSince: number;
-  beaconPoints: number;
-  sendingPoints: number;
-  inFlight: Promise<boolean> | null;
+  playingSince: number | null;
+  pending: Set<string>;
 }
 
 let session: Session | null = null;
 const listeners = new Set<() => void>();
+const pending = new Map<string, Batch>();
+const inFlight = new Map<string, Promise<void>>();
 
-export function beginSession(slug: GameSlug) {
-  const visitStarted = Date.now();
-  session = { game: slug, visit: visitId(visitStarted), visitStarted, visitPoints: 0, visitPlayMs: 0, attemptedPoints: 0, attemptedPlayMs: 0, last: 0, earned: 0, reported: 0, credited: 0, playMs: 0, playingSince: 0, beaconPoints: 0, sendingPoints: 0, inFlight: null };
+export function beginSession(game: GameSlug) {
+  session = { game, player: null, last: 0, points: 0, credited: 0, playMs: 0, playingSince: null, pending: new Set() };
   emit();
 }
 
-function visitId(started: number) {
-  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${started}:${nonce}`;
-}
-
-/** The game's current score (called when its HUD changes). */
 export function trackScore(score: number) {
   if (!session || !Number.isFinite(score)) return;
-  session.earned += score >= session.last ? score - session.last : score;
+  session.points += score >= session.last ? score - session.last : score;
   session.last = score;
   emit();
 }
 
-/** Only time actually playing counts toward what the server accepts. */
 export function setPlaying(on: boolean) {
   if (!session) return;
+  if (on && !session.player) session.player = useUserStore.getState().user?.id ?? null;
   const now = performance.now();
-  if (on && !session.playingSince) session.playingSince = now;
-  if (!on && session.playingSince) {
-    session.playMs += now - session.playingSince;
-    session.playingSince = 0;
-  }
+  if (session.playingSince !== null) session.playMs += now - session.playingSince;
+  session.playingSince = on ? now : null;
 }
 
 export function sessionPendingPoints() {
-  return session ? Math.round(session.earned - session.reported) : 0;
+  if (!session) return 0;
+  let points = session.points;
+  for (const key of session.pending) points += pending.get(key)?.points ?? 0;
+  return Math.round(points);
 }
 
 export function sessionCreditedPoints() {
   return session?.credited ?? 0;
 }
 
-/** Sends the points not reported yet. `beacon`: the page is going away. */
-export function flushScore(beacon = false): Promise<void> {
-  const token = useUserStore.getState().user?.token;
-  return session && token ? send(session, token, beacon) : Promise.resolve();
+function restore(prefix: string) {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix) || pending.has(key)) continue;
+      const value = JSON.parse(localStorage.getItem(key) ?? "null") as Batch | null;
+      if (value && key === prefix + value.batch && /^[a-f0-9]{32}$/.test(value.batch)
+        && isGameSlug(value.game) && Number.isSafeInteger(value.points) && value.points > 0
+        && Number.isFinite(value.seconds) && value.seconds > 0) pending.set(key, value);
+    }
+  } catch {
+    // In-memory uploads still work when storage is unavailable.
+  }
 }
 
-async function send(s: Session, token: string, beacon: boolean): Promise<void> {
-  if (!beacon && s.inFlight) {
-    if (await s.inFlight) await send(s, token, beacon);
-    return;
+export async function flushScore(beacon = false) {
+  const user = useUserStore.getState().user;
+  if (!user) return;
+  const prefix = `saygimdan-score:${user.id}:`;
+  const current = session;
+  if (current?.player === user.id) {
+    setPlaying(current.playingSince !== null);
+    const points = Math.round(current.points);
+    if (points > 0 && current.playMs > 0) {
+      const batch = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      const value = { game: current.game, batch, points, seconds: current.playMs / 1000 };
+      const key = prefix + batch;
+      pending.set(key, value);
+      current.pending.add(key);
+      current.points -= points;
+      current.playMs = 0;
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Fall back to the in-memory queue.
+      }
+    }
   }
-  if (s.playingSince) {
-    const now = performance.now();
-    s.playMs += now - s.playingSince;
-    s.playingSince = now;
+  restore(prefix);
+  const uploads: Promise<void>[] = [];
+  for (const [key, batch] of pending) {
+    if (!key.startsWith(prefix)) continue;
+    const body = JSON.stringify({ ...batch, token: user.token });
+    if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) continue;
+    let upload = inFlight.get(key);
+    if (!upload) {
+      upload = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const { added } = await response.json();
+          if (!Number.isFinite(added)) return;
+          pending.delete(key);
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            // A replay remains safe if removal fails.
+          }
+          if (session?.pending.delete(key)) {
+            session.credited += added;
+            emit();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight.delete(key); });
+      inFlight.set(key, upload);
+    }
+    uploads.push(upload);
   }
-  const points = Math.round(s.earned);
-  const now = Date.now();
-  if (now - s.visitStarted >= SCORE_VISIT_MS) {
-    s.visit = visitId(now);
-    s.visitStarted = now;
-    s.visitPoints = s.attemptedPoints;
-    s.visitPlayMs = s.attemptedPlayMs;
-  }
-  if (points <= Math.max(s.reported, s.beaconPoints, s.sendingPoints) || s.playMs <= 0) return;
-  if (points <= s.visitPoints || s.playMs <= s.visitPlayMs) return;
-  s.attemptedPoints = points;
-  s.attemptedPlayMs = s.playMs;
-  const body = JSON.stringify({ game: s.game, visit: s.visit, points: points - s.visitPoints, seconds: (s.playMs - s.visitPlayMs) / 1000, token });
-  if (beacon && navigator.sendBeacon?.("/api/scores", new Blob([body], { type: "application/json" }))) {
-    s.beaconPoints = points;
-    return;
-  }
-
-  s.sendingPoints = points;
-  const request = fetch("/api/scores", { method: "POST", body, headers: { "Content-Type": "application/json" }, keepalive: true })
-    .then(async (response) => {
-      if (!response.ok) return false;
-      const { added } = await response.json();
-      if (!Number.isFinite(added)) return false;
-      s.reported = Math.max(s.reported, points);
-      s.credited += added;
-      return true;
-    })
-    .catch(() => false)
-    .finally(() => {
-      if (s.sendingPoints === points) s.sendingPoints = 0;
-      if (s === session) emit();
-    });
-  const previous = s.inFlight;
-  const pending = previous ? Promise.all([previous, request]).then(([a, b]) => a || b) : request;
-  s.inFlight = pending;
-  await pending;
-  if (s.inFlight === pending) s.inFlight = null;
+  await Promise.all(uploads);
 }
 
 export function subscribeSession(cb: () => void) {

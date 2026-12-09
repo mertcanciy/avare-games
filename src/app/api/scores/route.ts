@@ -1,42 +1,41 @@
 import { db, k } from "@/lib/server/db";
-import { MAX_POINTS_PER_SEC, POINTS_BURST, SCORE_VISIT_MS, isGameSlug } from "@/lib/scores";
+import { MAX_POINTS_PER_SEC, POINTS_BURST, isGameSlug } from "@/lib/scores";
 import { bearer, playerIdFromToken } from "@/lib/server/players";
 
 const MAX_CHUNK_SEC = 60 * 60;
 const SCORE_TTL = 60 * 60 * 24;
-const VISIT_CLOCK_GRACE_MS = 5 * 60 * 1000;
+const RECEIPT_TTL = 90 * SCORE_TTL;
 
-const REPORT_VISIT = `
-local points, seconds, now = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
-local visit = redis.call("HMGET", KEYS[1], "points", "seconds", "added")
-local previous = tonumber(visit[1]) or 0
-if points == previous then return {tonumber(visit[3]) or 0, redis.call("ZSCORE", KEYS[3], ARGV[8]) or "0"} end
-if points < previous then return {0, "0"} end
+const REPORT_BATCH = `
+local id = ARGV[1]
+local receipt = redis.call("GET", KEYS[1])
+if receipt then return {tonumber(receipt), redis.call("ZSCORE", KEYS[3], id) or "0"} end
 
-local elapsed = seconds - (tonumber(visit[2]) or 0)
-if elapsed <= 0 then return {0, "0"} end
-local last = tonumber(redis.call("GET", KEYS[2]))
-if last then elapsed = math.min(elapsed, (now - last) / 1000 + 5) end
-elapsed = math.min(elapsed, tonumber(ARGV[4]))
-local added = math.max(0, math.min(points - previous, math.floor(tonumber(ARGV[5]) * elapsed + tonumber(ARGV[6]) + 0.5)))
-redis.call("HSET", KEYS[1], "points", ARGV[1], "seconds", ARGV[2], "added", added)
-redis.call("EXPIRE", KEYS[1], ARGV[7])
-redis.call("SET", KEYS[2], math.max(last or 0, now), "EX", ARGV[9])
+local points, seconds, now = tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4])
+local window, rate, burst = tonumber(ARGV[5]), tonumber(ARGV[6]), tonumber(ARGV[7])
+local budget = redis.call("HMGET", KEYS[2], "at", "points")
+local at = tonumber(budget[1]) or now
+local capacity = rate * window + burst
+local available = math.min(capacity, (tonumber(budget[2]) or capacity) + rate * math.max(0, now - at) / 1000)
+local added = math.min(points, math.floor(available), math.floor(rate * math.min(seconds, window) + burst + 0.5))
+redis.call("SET", KEYS[1], added, "EX", ARGV[8])
+redis.call("HSET", KEYS[2], "at", math.max(at, now), "points", available - added)
+redis.call("EXPIRE", KEYS[2], ARGV[9])
 local total = "0"
 if added > 0 then
-  total = redis.call("ZINCRBY", KEYS[3], added, ARGV[8])
-  redis.call("ZINCRBY", KEYS[4], added, ARGV[8])
+  total = redis.call("ZINCRBY", KEYS[3], added, id)
+  redis.call("ZINCRBY", KEYS[4], added, id)
 end
 return {added, total}
 `;
 
 /**
- * Reports a cumulative visit snapshot (or a delta from older clients).
+ * Reports a score increment with a durable receipt (or a delta from older clients).
  * Sent on pause / leaving the game (sendBeacon may send the token in the body).
  */
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as
-    | { game?: unknown; visit?: unknown; points?: unknown; seconds?: unknown; token?: unknown }
+    | { game?: unknown; batch?: unknown; points?: unknown; seconds?: unknown; token?: unknown }
     | null;
   const game = body?.game;
   if (!isGameSlug(game)) return Response.json({ error: "bad game" }, { status: 400 });
@@ -52,20 +51,14 @@ export async function POST(req: Request) {
 
   const r = db();
   const now = Date.now();
-  if (body?.visit !== undefined) {
-    const visit = typeof body.visit === "string" ? /^(\d{13}):[a-f0-9]{32}$/.exec(body.visit) : null;
-    if (!visit) {
-      return Response.json({ error: "bad visit" }, { status: 400 });
-    }
-    const started = Number(visit[1]);
-    const expires = started + SCORE_VISIT_MS + VISIT_CLOCK_GRACE_MS;
-    if (started > now + VISIT_CLOCK_GRACE_MS || expires <= now) {
-      return Response.json({ error: "expired visit" }, { status: 400 });
+  if (body?.batch !== undefined) {
+    if (typeof body.batch !== "string" || !/^[a-f0-9]{32}$/.test(body.batch)) {
+      return Response.json({ error: "bad batch" }, { status: 400 });
     }
     const [added, total] = await r.eval<(string | number)[], [number | string, number | string]>(
-      REPORT_VISIT,
-      [`score-visit:${id}:${game}:${body.visit}`, k.last(id, game), k.lb(game), k.lb("all")],
-      [points, seconds, now, MAX_CHUNK_SEC, MAX_POINTS_PER_SEC[game], POINTS_BURST, Math.ceil((expires - now) / 1000), id, SCORE_TTL],
+      REPORT_BATCH,
+      [`score-batch:${id}:${game}:${body.batch}`, `score-budget:${id}:${game}`, k.lb(game), k.lb("all")],
+      [id, points, seconds, now, MAX_CHUNK_SEC, MAX_POINTS_PER_SEC[game], POINTS_BURST, RECEIPT_TTL, SCORE_TTL],
     );
     return Response.json({ added: Number(added), total: Number(added) > 0 ? Number(total) : undefined });
   }
