@@ -245,6 +245,12 @@ function swingLength(dist: number, anchorY: number) {
   return Math.max(7, Math.min(dist, anchorY - 8 - COM_H));
 }
 
+function applyGroundWebLaunch(vel: THREE.Vector3, dx: number, dz: number) {
+  vel.y = Math.max(vel.y, GROUND_LAUNCH_UP);
+  vel.x += dx * GROUND_LAUNCH_FWD;
+  vel.z += dz * GROUND_LAUNCH_FWD;
+}
+
 function stepRope(w: SwingWeb, pos: THREE.Vector3, vel: THREE.Vector3, h: number, speed: number, pump: number, steer: number) {
   w.t += h;
   const arrived = w.t >= w.arrive;
@@ -764,11 +770,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const s = st.current;
     _arcPos.copy(s.pos);
     _arcVel.copy(s.vel);
-    if (s.onGround) {
-      _arcVel.y = Math.max(_arcVel.y, GROUND_LAUNCH_UP);
-      _arcVel.x -= Math.sin(s.camYaw) * GROUND_LAUNCH_FWD;
-      _arcVel.z -= Math.cos(s.camYaw) * GROUND_LAUNCH_FWD;
-    }
+    if (s.onGround) applyGroundWebLaunch(_arcVel, hx, hz);
     const len = Math.hypot(x - s.pos.x, y - s.pos.y - COM_H, z - s.pos.z);
     const rope: SwingWeb = {
       anchor: _previewAnchor.set(x, y, z), len, maxLen: swingLength(len, y),
@@ -999,9 +1001,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     bankStyle();
     // launch off the ground so the pendulum engages
     if (s.onGround) {
-      s.vel.y = Math.max(s.vel.y, GROUND_LAUNCH_UP);
-      s.vel.x += dx * GROUND_LAUNCH_FWD;
-      s.vel.z += dz * GROUND_LAUNCH_FWD;
+      applyGroundWebLaunch(s.vel, dx, dz);
       s.onGround = false;
     }
     s.swings++;
