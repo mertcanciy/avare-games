@@ -407,7 +407,13 @@ function Buildings({ zRef, shiftRef }: { zRef: React.RefObject<number>; shiftRef
 
 /* ------------------------------------------------------------ gantries */
 
-function Gantries({ zRef, shiftRef }: { zRef: React.RefObject<number>; shiftRef: React.RefObject<number> }) {
+type HighwayProps = {
+  zRef: React.RefObject<number>;
+  shiftRef: React.RefObject<number>;
+  crashViewRef: React.RefObject<boolean>;
+};
+
+function Gantries({ zRef, shiftRef, crashViewRef }: HighwayProps) {
   const seenShift = useRef(0);
   const frame = useMemo(() => gantryGeometry(), []);
   const signs = useMemo(
@@ -434,7 +440,11 @@ function Gantries({ zRef, shiftRef }: { zRef: React.RefObject<number>; shiftRef:
       zs.current[i] = z;
       if (z > pz + 40) zs.current[i] = z - GANTRY_GAP * 2;
       const g = groups.current[i];
-      if (g) g.position.z = zs.current[i];
+      if (g) {
+        g.position.z = zs.current[i];
+        const offset = g.position.z - pz;
+        g.visible = !crashViewRef.current || offset < -32 || offset > 9;
+      }
     });
   });
   const steel = useMemo(() => new THREE.MeshStandardMaterial({ color: "#8d949c", metalness: 0.75, roughness: 0.42 }), []);
@@ -750,13 +760,13 @@ function Strip({ zRef }: { zRef: React.RefObject<number> }) {
  * `zRef`: player z. `shiftRef`: accumulated floating-origin shift (the game
  * moves everything by +k·72 m now and then to stay near the origin).
  */
-export default function Highway({ zRef, shiftRef }: { zRef: React.RefObject<number>; shiftRef: React.RefObject<number> }) {
+export default function Highway({ zRef, shiftRef, crashViewRef }: HighwayProps) {
   return (
     <>
       <color attach="background" args={["#0a0f1f"]} />
       <Strip zRef={zRef} />
       <Buildings zRef={zRef} shiftRef={shiftRef} />
-      <Gantries zRef={zRef} shiftRef={shiftRef} />
+      <Gantries zRef={zRef} shiftRef={shiftRef} crashViewRef={crashViewRef} />
     </>
   );
 }

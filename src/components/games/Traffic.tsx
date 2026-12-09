@@ -26,6 +26,8 @@ const MAX_SPEED = 62; // m/s ≈ 223 km/h
 const EYE_Y = 1.09;
 const PLAYER_HALF_W = 0.95;
 const PLAYER_HALF_L = 2.25;
+const HEADLIGHT_CLEAR_DISTANCE = 20;
+const HEADLIGHT_RECOVERY_RATE = 6;
 const _tmp = new THREE.Vector3();
 const _tmp2 = new THREE.Vector3();
 
@@ -90,6 +92,7 @@ function laneFree(cars: TrafficCar[], c: TrafficCar, nl: number, px: number, pz:
 function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) => void }) {
   const keys = useKeys();
   const headlight = useRef<THREE.SpotLight>(null);
+  const headlightScale = useRef(1);
   const headTarget = useMemo(() => new THREE.Object3D(), []);
   const beam = useRef<THREE.Mesh>(null);
   const sparks = useRef<ParticleHandle>(null);
@@ -106,6 +109,8 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     []
   );
   const playerCar = useRef<CarHandle>(null);
+  const cockpitVisible = useRef(true);
+  const crashViewActive = useRef(false);
   const beamMat = useRef<THREE.MeshBasicMaterial>(null);
   /** 0..1 high beams (selektör), read by the dashboard tell-tale */
   const highBeam = useRef(0);
@@ -307,7 +312,6 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
     if (headlight.current) {
       const hl = headlight.current;
       hl.position.set(s.px + 0.0, 0.75, s.pz - 2.4);
-      hl.intensity = 420 + hb * 900;
       hl.distance = 110 + hb * 130;
       hl.angle = 0.42 + hb * 0.05;
       headTarget.position.set(s.px + s.vx * 0.5, hb * 1.2, s.pz - 45 - hb * 45);
@@ -345,14 +349,9 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
       }
       cam.fov = 55;
     }
-    cam.updateProjectionMatrix();
-    const pc = playerCar.current?.group;
-    if (pc) {
-      pc.position.set(s.px, 0, s.pz);
-      pc.rotation.y = Math.PI - s.vx * 0.02;
-    }
-
     // ---- same-direction traffic (moves towards -Z) ----
+    let headlightRange = HEADLIGHT_CLEAR_DISTANCE;
+    let cockpitBlocked = false;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (started) {
@@ -488,6 +487,43 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
         }
       }
       c.rotY = Math.PI + (c.laneT < 1 ? (c.lane - c.targetLane) * 0.06 * Math.sin(c.laneT * Math.PI) : 0);
+      const rear = dz + c.halfL;
+      const lampGap = -rear - 2.4;
+      if (dz < 0 && lampGap < HEADLIGHT_CLEAR_DISTANCE) {
+        const beamEdge = c.halfW + 0.8 + Math.max(0, lampGap) * 0.35;
+        const clearance = THREE.MathUtils.smoothstep(Math.abs(dx), beamEdge - 0.8, beamEdge);
+        const range = THREE.MathUtils.lerp(Math.max(1, lampGap), HEADLIGHT_CLEAR_DISTANCE, clearance);
+        headlightRange = Math.min(headlightRange, range);
+      }
+      if (Math.abs(c.x - cam.position.x) < c.halfW + 0.45 && rear > -1.8 && dz - c.halfL < 1) {
+        cockpitBlocked = true;
+      }
+    }
+
+    if (headlight.current) {
+      const targetScale = (headlightRange / HEADLIGHT_CLEAR_DISTANCE) ** 2;
+      const previousScale = headlightScale.current;
+      const easedScale = targetScale < previousScale
+        ? targetScale
+        : THREE.MathUtils.damp(previousScale, targetScale, HEADLIGHT_RECOVERY_RATE, rawDt);
+      const beamScale = targetScale === 1 && 1 - easedScale < 0.01 ? 1 : easedScale;
+      headlightScale.current = beamScale;
+      headlight.current.intensity = (420 + hb * 900 * beamScale) * beamScale;
+    }
+    const crashView = !debugCam && (s.crashT > 0 || cockpitBlocked);
+    crashViewActive.current = crashView;
+    cockpitVisible.current = !crashView && !debugCam;
+    if (crashView) {
+      cam.position.set(s.px, 9, s.pz + 8);
+      cam.lookAt(s.px, 0.8, s.pz - 15);
+      cam.fov = 58;
+    }
+    cam.updateProjectionMatrix();
+    const pc = playerCar.current?.group;
+    if (pc) {
+      pc.visible = crashView || !!debugCam;
+      pc.position.set(s.px, 0, s.pz);
+      pc.rotation.y = Math.PI - s.vx * 0.02;
     }
 
     // ---- oncoming ----
@@ -582,7 +618,7 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
   return (
     <>
       <WorldAtmosphere preset="night" focus={focus} />
-      <Highway zRef={playerZ} shiftRef={shift} />
+      <Highway zRef={playerZ} shiftRef={shift} crashViewRef={crashViewActive} />
 
       {/* player's headlights */}
       <spotLight ref={headlight} color="#e4ecff" intensity={420} distance={110} angle={0.42} penumbra={0.6} decay={1.5} target={headTarget} />
@@ -592,9 +628,9 @@ function TrafficScene({ started, onHud }: { started: boolean; onHud: (h: Hud) =>
         <meshBasicMaterial ref={beamMat} map={beamTex} color="#c9d8ff" transparent opacity={0.12} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
 
-      <TrafficFleet cars={world.fleet} />
-      <Cockpit steerRef={steerVis} speedRef={kmhVis} rpmRef={rpmVis} highBeamRef={highBeam} color="#b4530a" visible={!debugCam} />
-      {debugCam && <Car ref={playerCar} color="#b4530a" headlights={false} underglow={false} />}
+      <TrafficFleet cars={world.fleet} minFlareDepth={8} />
+      <Cockpit steerRef={steerVis} speedRef={kmhVis} rpmRef={rpmVis} highBeamRef={highBeam} color="#b4530a" visibleRef={cockpitVisible} />
+      <Car ref={playerCar} color="#b4530a" headlights={false} underglow={false} />
       <Particles ref={sparks} count={300} gravity={-12} drag={1} blending={THREE.AdditiveBlending} />
       <WorldEffects preset="night" started={started} />
     </>

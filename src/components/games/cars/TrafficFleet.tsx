@@ -41,6 +41,7 @@ const FLARE_VERT = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
   uniform float uScale;
+  uniform float uMinDepth;
   varying vec3 vColor;
   varying float vA;
   void main() {
@@ -49,7 +50,7 @@ const FLARE_VERT = /* glsl */ `
     float facing = dot(aDir, toCam);
     vA = smoothstep(-0.1, 0.55, facing) * exp(-(-mv.z) * 0.0025);
     vColor = aColor;
-    gl_PointSize = aSize * uScale / max(0.5, -mv.z) * (0.6 + 0.4 * max(facing, 0.0));
+    gl_PointSize = aSize * uScale / max(uMinDepth, -mv.z) * (0.6 + 0.4 * max(facing, 0.0));
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -78,6 +79,7 @@ export default function TrafficFleet({
   shadows = false,
   lights = true,
   dynamic = true,
+  minFlareDepth = 0.5,
 }: {
   cars: FleetCar[];
   flares?: boolean;
@@ -87,6 +89,7 @@ export default function TrafficFleet({
   lights?: boolean;
   /** false: cars never move — instance matrices are uploaded once, not per frame */
   dynamic?: boolean;
+  minFlareDepth?: number;
 }) {
   const mats = lights ? carMaterials() : carMaterialsUnlit();
 
@@ -121,7 +124,7 @@ export default function TrafficFleet({
     geo.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array(n), 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: flareTexture() }, uScale: { value: 500 } },
+      uniforms: { uMap: { value: flareTexture() }, uScale: { value: 500 }, uMinDepth: { value: minFlareDepth } },
       vertexShader: FLARE_VERT,
       fragmentShader: FLARE_FRAG,
       transparent: true,
@@ -129,7 +132,7 @@ export default function TrafficFleet({
       blending: THREE.AdditiveBlending,
     });
     return { geo, mat, n };
-  }, [cars]);
+  }, [cars, minFlareDepth]);
 
   // ---- beams ----
   const beamMat = useMemo(
