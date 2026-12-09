@@ -679,7 +679,7 @@ function DriftScene({
         s.nitro = Math.min(1, s.nitro + dt * (0.075 + Math.min(0.11, slip * 0.14)));
       }
 
-      // high-speed drift bonus (> 115 km/h for 0.6s)
+      // high-speed drift bonus (> 115 km/h continuously for 0.6s)
       if (speed * 3.6 > 115) {
         s.fastDriftT += dt;
         if (s.fastDriftT > 0.6 && !s.fastDriftAwarded) {
@@ -689,6 +689,8 @@ function DriftScene({
           audioRef.current?.playBonus(false);
           banner("Tam Gaz Drift!", "+300 · +N2O");
         }
+      } else {
+        s.fastDriftT = 0;
       }
 
       // near-wall drift tap ("Duvar Sıyrığı")
