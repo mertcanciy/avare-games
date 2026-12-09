@@ -81,6 +81,7 @@ const WALL_R = 0.45;
 const SWING_COLLISION_RADIUS = 0.42;
 const AIR_CONTROL = 8;
 const CHAIN_RECOVERY_TIME = 0.4;
+const CHAIN_RELEASE_CLEARANCE_TIME = 0.2;
 const CHAIN_RECOVERY_REACHES = [12, 0, -12];
 const CHAIN_RECOVERY_OFFSETS = [18, -18, 0, 32, -32];
 const CRAWL = 5.5;
@@ -199,6 +200,10 @@ const TOUCH = {
 function touchTurn(x: number) {
   const m = Math.max(0, Math.abs(x) - TOUCH.deadzone) / (1 - TOUCH.deadzone);
   return Math.sign(x) * Math.pow(m, 1.35);
+}
+
+function releaseBoost(up: number, speed: number) {
+  return THREE.MathUtils.clamp((up - 0.08) / 0.26, 0, 1) * (up > 0.82 ? 0.5 : 1) * Math.min(1, speed / 24);
 }
 
 /** charge 0..1 from the seconds Shift + web have been held on the ground */
@@ -674,9 +679,23 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     }
   }, [city, get]);
 
+  const unwebbedPathBlocked = (seconds: number, heading: number, push: number) => {
+    const ax = -Math.sin(heading) * AIR_CONTROL * push;
+    const az = -Math.cos(heading) * AIR_CONTROL * push;
+    for (let i = 0; i < seconds / SUB; i++) {
+      _arcVel.y -= GRAV * SUB;
+      _arcVel.multiplyScalar(1 - Math.min(0.5, 0.0016 * _arcVel.length() * SUB));
+      _arcVel.x += ax * SUB;
+      _arcVel.z += az * SUB;
+      _arcPos.addScaledVector(_arcVel, SUB);
+      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) return true;
+    }
+    return false;
+  };
+
   // Preview an unsteered chain through the front of the arc, using the same
   // catch and reel as the live rope. Test only potential winning anchors.
-  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number, clearance: number) => {
+  const swingPathBlocked = (x: number, y: number, z: number, hx: number, hz: number, clearance: number, guardRelease = false) => {
     const s = st.current;
     const h = 1 / 60;
     _arcPos.copy(s.pos);
@@ -723,9 +742,24 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       }
       if (aabbCollide(_arcPos.x, _arcPos.z, clearance, solids.list, _arcPos.y + 0.05)) return true;
       const past = (_arcPos.x - x) * hx + (_arcPos.z - z) * hz;
-      if (t > 0.4 && _arcPos.y + COM_H > y - 1.5) break;
-      if (t > arrive + 0.3 && past > 0 &&
-        ((_arcVel.y > 0 && past > dist * CHAIN_ANGLE) || _arcVel.x * hx + _arcVel.z * hz < 0.5)) break;
+      const highRelease = t > 0.4 && _arcPos.y + COM_H > y - 1.5;
+      const fwd = _arcVel.x * hx + _arcVel.z * hz;
+      if (highRelease || (t > arrive + 0.3 && past > 0 &&
+        ((_arcVel.y > 0 && past > dist * CHAIN_ANGLE) || fwd < 0.5))) {
+        if (!guardRelease) break;
+        const sp = _arcVel.length();
+        if ((highRelease || fwd > 4) && sp > 10) {
+          const up = _arcVel.y / sp;
+          const boost = releaseBoost(up, sp) * 0.6;
+          const flat = Math.hypot(_arcVel.x, _arcVel.z);
+          if (flat > 1) {
+            _arcVel.x += _arcVel.x / flat * 3 * boost;
+            _arcVel.z += _arcVel.z / flat * 3 * boost;
+          }
+          _arcVel.y += 4 * boost;
+        }
+        return unwebbedPathBlocked(CHAIN_RELEASE_CLEARANCE_TIME, Math.atan2(-hx, -hz), s.inY);
+      }
     }
     return false;
   };
@@ -752,6 +786,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const targetReach = s.onGround ? 21 : 24;
     const canUseSkyAnchor = s.pos.y <= SKY_ANCHOR_MAX_Y;
     const maxReach = canUseSkyAnchor ? 75 : 95;
+    const guardRelease = Math.max(Math.abs(s.pos.x), Math.abs(s.pos.z)) >= city.bounds.max - 40;
     let bestScore = -Infinity;
     for (let e = 0; e < 5; e++) {
       const elev = 0.5 + e * 0.2; // 29°..74°
@@ -794,7 +829,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           headOn * 14 -
           reelNeeded * 1.4 +
           (hv > 8 || turning ? side * prefer * sideWeight : side * prefer * 2);
-        if (score > bestScore && (s.chainYaw === null || !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance))) {
+        if (score > bestScore && (s.chainYaw === null || !swingPathBlocked(hit.point.x, ay, hit.point.z, hx, hz, clearance, guardRelease))) {
           bestScore = score;
           _best.set(hit.point.x, ay, hit.point.z);
           normal.set(nn.x, nn.y, nn.z);
@@ -820,7 +855,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       out.x = THREE.MathUtils.clamp(out.x + hx * skyReach, -lim, lim);
       out.y += skyRise + (i >= 2 ? 16 : 0);
       out.z = THREE.MathUtils.clamp(out.z + hz * skyReach, -lim, lim);
-      if (s.chainYaw === null || !swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance)) return true;
+      if (s.chainYaw === null || !swingPathBlocked(out.x, out.y, out.z, hx, hz, clearance, guardRelease)) return true;
     }
     return false;
   };
@@ -833,21 +868,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (s.onGround || turn !== 0 || s.pos.y > SKY_ANCHOR_MAX_Y) return false;
     _arcPos.copy(s.pos);
     _arcVel.copy(s.vel);
-    const ax = -Math.sin(s.camYaw) * AIR_CONTROL * s.inY;
-    const az = -Math.cos(s.camYaw) * AIR_CONTROL * s.inY;
-    let blocked = false;
-    for (let i = 0; i < CHAIN_RECOVERY_TIME / SUB; i++) {
-      _arcVel.y -= GRAV * SUB;
-      _arcVel.multiplyScalar(1 - Math.min(0.5, 0.0016 * _arcVel.length() * SUB));
-      _arcVel.x += ax * SUB;
-      _arcVel.z += az * SUB;
-      _arcPos.addScaledVector(_arcVel, SUB);
-      if (aabbCollide(_arcPos.x, _arcPos.z, SWING_COLLISION_RADIUS, solids.list, _arcPos.y + 0.05)) {
-        blocked = true;
-        break;
-      }
-    }
-    if (!blocked) return false;
+    if (!unwebbedPathBlocked(CHAIN_RECOVERY_TIME, s.camYaw, s.inY)) return false;
     const dx = -Math.sin(heading);
     const dz = -Math.cos(heading);
     const lim = city.bounds.max - 25;
@@ -859,7 +880,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
           s.pos.y + COM_H + 38,
           THREE.MathUtils.clamp(s.pos.z + dz * reach + dx * offset * side, -lim, lim)
         );
-        if (!swingPathBlocked(out.x, out.y, out.z, dx, dz, SWING_COLLISION_RADIUS)) return true;
+        if (!swingPathBlocked(out.x, out.y, out.z, dx, dz, SWING_COLLISION_RADIUS, true)) return true;
       }
     }
     return false;
@@ -926,8 +947,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
       // release boost depends on timing: full when letting go on the way up (flight
       // angle 20°..55°), nothing when still falling — like a real swing release
       const up = s.vel.y / sp;
-      const timing = THREE.MathUtils.clamp((up - 0.08) / 0.26, 0, 1) * (up > 0.82 ? 0.5 : 1);
-      const kk = timing * Math.min(1, sp / 24) * scale;
+      const kk = releaseBoost(up, sp) * scale;
       if (kk > 0) {
         _d.copy(s.vel).setY(0);
         if (_d.lengthSq() > 1) s.vel.addScaledVector(_d.normalize(), 3 * kk);
