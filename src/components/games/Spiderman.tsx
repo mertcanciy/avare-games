@@ -104,7 +104,7 @@ const CAM = {
   /** fov smoothing rate (1/s); the projection matrix is only rebuilt for a change above fovStep (deg) */
   fovRate: 3,
   fovStep: 0.05,
-  freeFollowYawSpeed: THREE.MathUtils.degToRad(48),
+  returnFollowYawSpeed: THREE.MathUtils.degToRad(48),
   /** max roll into the rope's lateral pull (rad ≈ 4°) and the pull (m/s²) that reaches it */
   rollMax: 0.075,
   rollAccel: 18,
@@ -693,6 +693,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     camFov: CAM.fov,
     /** seconds left of the camera-target hang after a release */
     camHang: 0,
+    camFollowReturn: false,
     yawOffset: 0,
     wasLocked: false,
     lastHud: null as Hud | null,
@@ -928,6 +929,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     if (!w) return;
     s.web = null;
     s.holding = false;
+    s.camFollowReturn = launch && s.vel.x * w.dx + s.vel.z * w.dz < 0;
     if (launch && w.t >= w.arrive + CATCH_TIME) {
       const forward = (s.pos.x - w.anchor.x) * w.dx + (s.pos.z - w.anchor.z) * w.dz;
       const angle = Math.atan2(forward, w.anchor.y - s.pos.y - COM_H);
@@ -1164,6 +1166,7 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     s.styleChain = 0;
     s.visOff.set(0, 0, 0);
     s.camYaw = spawn.yaw;
+    s.camFollowReturn = false;
     s.camSwing = 0;
     s.facing = Math.PI;
     s.camInit = false;
@@ -1754,6 +1757,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     const touchIdle = touch && (stickTurn !== 0 || now - lastLook.current > 1400);
     const manual = lockedRef.current && !touchIdle;
     const looking = manual && (!touch || now - lastLook.current < 700);
+    if (manual || stickTurn || s.onGround || s.web || s.wall || s.zip || s.wings) {
+      s.camFollowReturn = false;
+    }
     if (lockedRef.current) {
       if (!s.wasLocked) s.yawOffset = s.camYaw - yaw.current;
       s.camYaw = yaw.current + s.yawOffset;
@@ -1781,8 +1787,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
         let diff = target - s.camYaw;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
         let dy = diff * (1 - Math.exp(-rate * dt));
-        if (!s.onGround && !s.web && !s.wall && !s.zip && !s.wings && !stickTurn) {
-          const limit = CAM.freeFollowYawSpeed * dt;
+        if (s.camFollowReturn) {
+          const limit = CAM.returnFollowYawSpeed * dt;
+          if (Math.abs(dy) <= limit) s.camFollowReturn = false;
           dy = THREE.MathUtils.clamp(dy, -limit, limit);
         }
         s.camYaw += dy;
