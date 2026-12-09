@@ -932,8 +932,8 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
   };
 
   const turnRelativeToTravel = (turn: number) => {
-    const { camYaw, web, anchorTravelX, anchorTravelZ, wings, onGround } = st.current;
-    if (!anchorTravelX && !anchorTravelZ) return onGround ? turn : 0;
+    const { camYaw, web, anchorTravelX, anchorTravelZ, wings } = st.current;
+    if (!anchorTravelX && !anchorTravelZ) return 0;
     if (!turn || wings || (touch && virtualStick.active)) return turn;
     const dx = web ? web.dx : -Math.sin(camYaw);
     const dz = web ? web.dz : -Math.cos(camYaw);
@@ -952,14 +952,15 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
 
   const attachWeb = (looking: boolean, recentLook: boolean, k: Set<string>) => {
     const s = st.current;
-    updateAnchorTravel();
+    if (!s.onGround) updateAnchorTravel();
     const hv = Math.hypot(s.vel.x, s.vel.z);
-    const turn = turnRelativeToTravel(steeringTurn(lateralInput(k), touch)) ||
-      (!s.onGround && !recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
+    const intent = steeringTurn(lateralInput(k), touch);
+    const turn = s.onGround ? intent : turnRelativeToTravel(intent) ||
+      (!recentLook && s.anchorTurnTime > 0 ? s.anchorTurn : 0);
     let heading = s.camYaw;
-    if (turn && (s.anchorTravelX || s.anchorTravelZ)) {
+    if (turn && !s.onGround) {
       heading = Math.atan2(-s.anchorTravelX, -s.anchorTravelZ);
-    } else if (hv > 6) {
+    } else if (!turn && hv > 6) {
       const velocityYaw = Math.atan2(-s.vel.x, -s.vel.z);
       const diff = velocityYaw - heading;
       heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (looking ? 0.35 : 0.85);
@@ -990,9 +991,9 @@ function SpidermanScene({ started, onHud }: { started: boolean; onHud: (h: Hud) 
     bankStyle();
     // launch off the ground so the pendulum engages
     if (s.onGround) {
-      _fwd.set(-Math.sin(s.camYaw), 0, -Math.cos(s.camYaw));
       s.vel.y = Math.max(s.vel.y, GROUND_LAUNCH_UP);
-      s.vel.addScaledVector(_fwd, GROUND_LAUNCH_FWD);
+      s.vel.x += dx * GROUND_LAUNCH_FWD;
+      s.vel.z += dz * GROUND_LAUNCH_FWD;
       s.onGround = false;
     }
     s.swings++;
