@@ -977,14 +977,14 @@ function DriftScene({
       <SkidMarks emitRef={skid} />
       <LightTrails emitRef={trail} />
       <SpeedLines stateRef={speedLines} />
-      <TireSmoke ref={smoke} count={800} color="#9aa0b0" fogColor={PRESETS[PRESET].fog} fogDensity={PRESETS[PRESET].fogDensity} />
-      <Particles ref={sparks} count={260} gravity={-12} drag={1} blending={THREE.AdditiveBlending} />
+      <TireSmoke ref={smoke} count={480} color="#9aa0b0" fogColor={PRESETS[PRESET].fog} fogDensity={PRESETS[PRESET].fogDensity} />
+      <Particles ref={sparks} count={160} gravity={-12} drag={1} blending={THREE.AdditiveBlending} />
       {mapRibbon?.map((g, i) => (
         <mesh key={i} geometry={g}>
           <meshBasicMaterial color="#ffd400" toneMapped={false} />
         </mesh>
       ))}
-      <WorldEffects preset={PRESET} started={started} />
+      <WorldEffects preset={PRESET} ao={false} started={started} />
     </>
   );
 }
@@ -1083,7 +1083,7 @@ export default function Drift({ started }: { started: boolean }) {
       <HudEdge show={started && hud.edge} />
       {started && hud.idle && hud.lap === 0 && hud.chain === 0 && (
         <HudCenter
-          className="top-[4.4rem] short:top-14 narrow:top-28"
+          className="top-[6.75rem] short:top-[5.75rem] narrow:top-28"
           text="Drift yap, N2O doldur · Shift ile nitro bas · V ile renk/neon değiştir"
           touchText="Drift yap, N2O doldur · Nitro düğmesiyle virajdan fırlayıp çık"
         />

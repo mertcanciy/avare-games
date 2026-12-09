@@ -239,8 +239,8 @@ export function MiniMap({
   const deg = 180 - (heading * 180) / Math.PI;
 
   return (
-    <div className="pointer-events-none absolute bottom-[68px] left-5 overflow-hidden rounded-2xl bg-[#090c18]/90 p-1.5 ring-1 ring-white/12 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.85)]">
-      <svg viewBox="0 0 136 136" className="size-[126px]" aria-hidden>
+    <div className="pointer-events-none absolute left-4 top-28 overflow-hidden rounded-2xl bg-[#090c18]/90 p-1.5 ring-1 ring-white/12 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.85)]">
+      <svg viewBox="0 0 136 136" className="h-28 w-28" aria-hidden>
         {/* track glow */}
         <polyline points={map.pts} fill="none" stroke="rgba(192,38,211,0.38)" strokeWidth="7" strokeLinejoin="round" strokeLinecap="round" />
         <polyline points={map.pts} fill="none" stroke="#e2e8f0" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
