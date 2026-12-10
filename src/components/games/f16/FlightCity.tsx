@@ -3,10 +3,12 @@
 import { useLayoutEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { getFacadeMaterial, makeFacadeAttributes } from "../shared/facade";
+import { makeFacadeAttributes } from "../shared/facade";
 import { asphaltTexture, roadMarkingTexture } from "../shared/streetAssets";
 import { mulberry32 } from "../shared/cityGen";
 import type { FlightCityData } from "./city";
+import { chunkDetails } from "./cityDetails";
+import { flightFacade, flightPaving, flightWater } from "./cityMaterials";
 
 type Batch = {
   mesh: THREE.InstancedMesh;
@@ -110,13 +112,12 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   asphalt.repeat.set(1 / 8, 1 / 8);
   asphalt.needsUpdate = true;
 
-  const facade = getFacadeMaterial();
-  facade.uniforms.uNight.value = night;
+  const facade = flightFacade(night);
   const hardscape = new THREE.MeshStandardMaterial({ roughness: 0.94 });
+  const paving = flightPaving();
   const greenery = new THREE.MeshStandardMaterial({ roughness: 1 });
-  const roof = new THREE.MeshStandardMaterial({ color: "#84847e", roughness: 0.8 });
-  const roads = new THREE.MeshStandardMaterial({ map: asphalt, color: "#c2bcb4", roughness: 0.95 });
-  const water = new THREE.MeshStandardMaterial({ color: "#365e64", roughness: 0.3, metalness: 0.35 });
+  const roads = new THREE.MeshStandardMaterial({ map: asphalt, color: "#d1c7b9", roughness: 0.95 });
+  const water = flightWater(night, canal);
   const outside = new THREE.MeshStandardMaterial({ map: fields, roughness: 1 });
   const marking = new THREE.MeshBasicMaterial({
     map: roadMarkingTexture(blockSize, roadWidth),
@@ -166,15 +167,32 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   }, (p, c) => c.set(p.color)), true);
   const surfaces = chunks.flatMap(chunk => [
     ...chunk.tiles.map(t => ({ ...t, height: 0.18 })),
-    ...chunk.greens.map(t => ({ ...t, height: 0.26 })),
+    ...chunk.greens.flatMap(t => [
+      { ...t, height: 0.26 },
+      { ...t, w: t.w * 0.11, height: 0.28, color: "#b1a48b" },
+      { ...t, d: t.d * 0.08, height: 0.29, color: "#b1a48b" },
+      { ...t, w: t.w * 0.27, d: t.d * 0.24, height: 0.31, color: "#c5b69c" },
+    ]),
   ]);
-  append(root, batch("City parcels", plane, hardscape, surfaces, (t, o) => {
+  for (const side of [-1, 1]) {
+    const x = canal.x + side * canal.width / 2;
+    surfaces.push({ x: x + side * 0.45, z: 0, w: 0.9, d: half * 2, height: 0.23, color: "#777f78" });
+    surfaces.push({ x: x + side * 1.95, z: 0, w: 2.1, d: half * 2, height: 0.23, color: "#b3a795" });
+  }
+  for (const { x, y, z, w, h, d } of city.bridgeParts.filter(p => p.x === canal.x && p.d === roadWidth)) {
+    for (const side of [-1, 1]) {
+      const height = y + h / 2 + 0.04;
+      surfaces.push({ x, w, z: z + side * d * 0.39, d: 2.4, height, color: "#b0aaa1" });
+      surfaces.push({ x, w, z: z + side * 0.17, d: 0.12, height, color: "#d8b47b" });
+    }
+  }
+  append(root, batch("City parcels", plane, paving, surfaces, (t, o) => {
     o.position.set(t.x, t.height, t.z);
     o.rotation.x = groundNormal;
     o.scale.set(t.w, t.d, 1);
   }, (t, c) => c.set(t.color)));
 
-  const nearDetails: { x: number; z: number; meshes: THREE.InstancedMesh[] }[] = [];
+  const nearDetails: { x: number; z: number; mesh: THREE.InstancedMesh; range: number }[] = [];
   for (const chunk of chunks) {
     const group = new THREE.Group();
     root.add(group);
@@ -192,25 +210,28 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       append(group, entry, true);
     }
 
-    const details: THREE.InstancedMesh[] = [];
-    if (chunk.marks.length) details.push(append(group, batch("City road markings", plane, marking, chunk.marks, (m, o) => {
+    function detail(mesh: THREE.InstancedMesh, range: number) {
+      nearDetails.push({ x: chunk.x, z: chunk.z, mesh, range });
+    }
+
+    if (chunk.marks.length) detail(append(group, batch("City road markings", plane, marking, chunk.marks, (m, o) => {
       o.position.set(m.x, 0.025, m.z);
       o.rotation.set(groundNormal, 0, m.turn ? Math.PI / 2 : 0);
       o.scale.set(blockSize, roadWidth, 1);
-    }), false, false));
+    }), false, false), 850);
 
     if (chunk.trees.length) append(group, batch("City trees", crown, greenery, chunk.trees, (t, o) => {
       o.position.set(t.x, 2.8 * t.s, t.z);
       o.rotation.y = t.r;
-      o.scale.set(2.3 * t.s, 3.15 * t.s, 2.3 * t.s);
-    }, (t, c) => c.setHSL(0.22 + 0.045 * (t.r % 1), 0.30, 0.23 + 0.09 * (t.r % 1))));
+      o.scale.set((2.1 + t.r % 1) * t.s, (2.2 + t.r % 2) * t.s, 2.55 * t.s);
+    }, (t, c) => c.setHSL(0.20 + 0.16 * (t.r % 1), 0.34 + 0.24 * (t.r % 1), 0.23 + 0.14 * (t.r % 1))));
 
-    if (chunk.roofs.length) details.push(append(group, batch("City roof details", box, roof, chunk.roofs, (p, o) => {
-      o.position.set(p.x, p.y + p.h / 2, p.z);
+    const { roof, street } = chunkDetails(chunk, blockSize / 2, canal);
+    const smallProps = [...roof, ...street];
+    if (smallProps.length) detail(append(group, batch("City furniture and roof details", box, hardscape, smallProps, (p, o) => {
+      o.position.set(p.x, p.y, p.z);
       o.scale.set(p.w, p.h, p.d);
-    }), false));
-
-    nearDetails.push({ x: chunk.x, z: chunk.z, meshes: details });
+    }, (p, c) => c.set(p.color)), false), 340);
   }
 
   function dispose() {
@@ -219,7 +240,8 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       if (disposeGeometry) mesh.geometry.dispose();
     }
     for (const geo of [...groundGeos, box, plane, crown]) geo.dispose();
-    for (const material of [hardscape, greenery, roof, roads, water, outside, marking]) material.dispose();
+    for (const material of [hardscape, paving, greenery, roads, water, outside, marking]) material.dispose();
+    facade.dispose();
     asphalt.dispose();
     fields.dispose();
   }
@@ -233,7 +255,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       const dx = Math.max(0, Math.abs(chunk.x - x) - city.chunkSize / 2);
       const dz = Math.max(0, Math.abs(chunk.z - z) - city.chunkSize / 2);
       const d2 = dx * dx + dz * dz + y * y;
-      for (const mesh of chunk.meshes) mesh.visible = d2 < (mesh.visible ? 910 ** 2 : 850 ** 2);
+      chunk.mesh.visible = d2 < (chunk.range + (chunk.mesh.visible ? 60 : 0)) ** 2;
     }
   }
 

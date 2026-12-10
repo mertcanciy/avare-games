@@ -48,7 +48,16 @@ export function createFlightCity() {
   const rand = mulberry32(74);
 
   function add(x: number, z: number, w: number, d: number, h: number, style: number, y0 = 0, solid = false) {
-    buildings.push({ x, z, w, d, h, y0, style, seed: rand(), kind: h > 55 ? 2 : h > 20 ? 1 : 0, colorIdx: style, top: true, solid });
+    const volume: CityVolume = { x, z, w, d, h, y0, style, seed: rand(), kind: h > 55 ? 2 : h > 20 ? 1 : 0, colorIdx: style, top: true, solid };
+    buildings.push(volume);
+    return volume;
+  }
+
+  function setback(base: CityVolume, rise: number, width: number, depth: number, style = base.style, offset = 0) {
+    const crown = { ...base, z: base.z + offset, y0: base.h - rise, w: base.w * width, d: base.d * depth, style };
+    base.h = crown.y0;
+    base.top = false;
+    buildings.push(crown);
   }
 
   for (let ix = 0; ix < BLOCKS; ix++) {
@@ -70,31 +79,39 @@ export function createFlightCity() {
         }
       } else if (ix === 28 && iz === 19) {
         // Stepped waterfront landmark; each visible tier also participates in collisions.
-        add(x, z, 56, 54, 15, STYLE.stone);
-        add(x, z, 36, 32, 126, STYLE.glass, 15);
-        add(x, z, 24, 22, 183, STYLE.glass, 126);
-        add(x, z, 12, 13, 204, STYLE.panel, 183);
+        add(x, z, 56, 54, 15, STYLE.stone).top = false;
+        add(x, z, 36, 32, 126, STYLE.glass, 15).top = false;
+        add(x, z, 24, 22, 183, STYLE.glass, 126).top = false;
+        add(x, z, 12, 13, 204, STYLE.panel, 183).top = false;
         add(x, z, 2.5, 2.5, 226, STYLE.stone, 204, true);
       } else if (towers > 0) {
         for (const side of [-1, 1]) {
           const h = 41 + towers * 85 + rand() * 25;
           const bx = x + side * 15;
           const style = rand() < 0.7 ? STYLE.glass : STYLE.panel;
-          add(bx, z, 27, 43, 9, STYLE.stone);
-          add(bx, z, 23, 35, h, style, 9);
-          add(bx, z, 15, 24, h + 8 + rand() * 18, style, h);
+          add(bx, z, 27, 43, 9, STYLE.stone).top = false;
+          add(bx, z, 23, 35, h, style, 9).top = false;
+          const crown = add(bx, z, 15, 24, h + 8 + rand() * 18, style, h);
+          setback(crown, 4, 0.56, 0.65, STYLE.panel, -2);
         }
       } else if (industrial) {
         const h = 8 + rand() * 8;
-        add(x, z, 47 + rand() * 12, 44 + rand() * 14, h, rand() < 0.5 ? STYLE.panel : STYLE.stone, 0, true);
-        roofs.push({ x, z, y: h, w: 24, h: 0.9, d: 4 });
-        roofs.push({ x, z: z - 12, y: h, w: 24, h: 0.9, d: 4 });
+        const warehouse = add(x, z, 47 + rand() * 12, 44 + rand() * 14, h, rand() < 0.5 ? STYLE.panel : STYLE.stone, 0, true);
+        if (warehouse.seed > 0.30) {
+          setback(warehouse, 2.4, 0.84, 0.34, STYLE.office, -5);
+          roofs.push({ x, z: z + 12, y: warehouse.h, w: 24, h: 0.9, d: 4 });
+        } else {
+          roofs.push({ x, z, y: h, w: 24, h: 0.9, d: 4 });
+        }
       } else {
         for (const dx of [-16, 16]) {
           for (const dz of [-16, 16]) {
             const h = 9 + rand() * 18;
             const style = rand() < 0.55 ? STYLE.stucco : STYLE.brick;
-            add(x + dx, z + dz, 17 + rand() * 10, 15 + rand() * 10, h, style);
+            const home = add(x + dx, z + dz, 17 + rand() * 10, 15 + rand() * 10, h, style);
+            if (h > 15 && home.seed > 0.38) {
+              setback(home, home.seed > 0.72 ? 5.6 : 3.05, 0.73, 0.72, style, -0.08 * home.d);
+            }
           }
         }
         if (rand() < 0.7) trees.push({ x: x + 30, z: z - 25 + rand() * 50, s: 1.15, r: rand() * 6 });
