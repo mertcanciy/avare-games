@@ -100,13 +100,33 @@ function canalGeometry(city: FlightCityData) {
   return geometry;
 }
 
+function treeCrown(geometry: THREE.BufferGeometry, round: boolean) {
+  const position = geometry.getAttribute("position");
+  const colors = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    if (round) {
+      const lobes = 1 + 0.19 * Math.sin(Math.atan2(z, x) * 3 + y * 2) * (1 - y * y);
+      position.setXYZ(i, x * lobes, y + 0.12 * x, z * lobes);
+    }
+    const shade = THREE.MathUtils.lerp(0.55, 1, THREE.MathUtils.clamp(0.5 + y * (round ? 0.5 : 1), 0, 1));
+    colors.fill(shade, i * 3, i * 3 + 3);
+  }
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
 function makeCityMeshes(city: FlightCityData, night: number) {
   const { half, canal, chunks, blockSize, roadWidth } = city;
   const root = new THREE.Group();
   const batches: Batch[] = [];
   const box = new THREE.BoxGeometry();
   const plane = new THREE.PlaneGeometry();
-  const crown = new THREE.IcosahedronGeometry(1);
+  const crown = treeCrown(new THREE.SphereGeometry(1, 9, 5), true);
+  const distantCrown = treeCrown(new THREE.SphereGeometry(1, 5, 3), true);
+  const conifer = treeCrown(new THREE.ConeGeometry(1, 1, 8), false);
   const asphalt = asphaltTexture().clone();
   const fields = fieldTexture();
   asphalt.repeat.set(1 / 8, 1 / 8);
@@ -115,7 +135,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   const facade = flightFacade(night);
   const hardscape = new THREE.MeshStandardMaterial({ roughness: 0.94 });
   const paving = flightPaving();
-  const greenery = new THREE.MeshStandardMaterial({ roughness: 1 });
+  const greenery = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true });
   const roads = new THREE.MeshStandardMaterial({ map: asphalt, color: "#d1c7b9", roughness: 0.95 });
   const occlusion = cityGroundOcclusion(city);
   applyGroundOcclusion(paving, occlusion, half);
@@ -222,6 +242,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   updateTraffic(0);
 
   const nearDetails: { x: number; z: number; mesh: THREE.InstancedMesh; range: number }[] = [];
+  const treeLods: { x: number; z: number; mesh: THREE.InstancedMesh }[] = [];
   for (const chunk of chunks) {
     const group = new THREE.Group();
     root.add(group);
@@ -255,11 +276,21 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       o.scale.set(blockSize, roadWidth, 1);
     }), false, false), 850);
 
-    if (chunk.trees.length) append(group, batch("City trees", crown, greenery, chunk.trees, (t, o) => {
-      o.position.set(t.x, 2.8 * t.s, t.z);
+    const deciduous = chunk.trees.filter(t => t.r % 1 < 0.78);
+    if (deciduous.length) {
+      const mesh = append(group, batch("Deciduous trees", crown, greenery, deciduous, (t, o) => {
+        o.position.set(t.x, 2.4 * t.s, t.z);
+        o.rotation.y = t.r;
+        o.scale.set((1.38 + t.r % 0.55) * t.s, (1.12 + t.r % 0.55) * t.s, (1.29 + t.r % 0.45) * t.s);
+      }, (t, c) => c.setHSL(0.20 + 0.13 * (t.r % 1), 0.29 + 0.16 * (t.r % 1), 0.18 + 0.11 * (t.r % 1))));
+      treeLods.push({ x: chunk.x, z: chunk.z, mesh });
+    }
+    const evergreen = chunk.trees.filter(t => t.r % 1 >= 0.78);
+    if (evergreen.length) append(group, batch("Evergreen trees", conifer, greenery, evergreen, (t, o) => {
+      o.position.set(t.x, 2.6 * t.s, t.z);
       o.rotation.y = t.r;
-      o.scale.set((2.1 + t.r % 1) * t.s, (2.2 + t.r % 2) * t.s, 2.55 * t.s);
-    }, (t, c) => c.setHSL(0.20 + 0.16 * (t.r % 1), 0.34 + 0.24 * (t.r % 1), 0.23 + 0.14 * (t.r % 1))));
+      o.scale.set((0.93 + t.r % 0.36) * t.s, (2.95 + t.r % 0.7) * t.s, (0.93 + t.r % 0.36) * t.s);
+    }, (t, c) => c.setHSL(0.28 + 0.08 * (t.r % 1), 0.32, 0.15 + 0.09 * (t.r % 0.65))));
 
     const { roof, street } = chunkDetails(chunk, blockSize / 2, canal);
     const smallProps = [...roof, ...street];
@@ -274,7 +305,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       mesh.dispose();
       if (disposeGeometry) mesh.geometry.dispose();
     }
-    for (const geo of [...groundGeos, box, plane, crown]) geo.dispose();
+    for (const geo of [...groundGeos, box, plane, crown, distantCrown, conifer]) geo.dispose();
     for (const material of [hardscape, paving, greenery, roads, water, outside, marking]) material.dispose();
     facade.dispose();
     asphalt.dispose();
@@ -292,6 +323,11 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       const dz = Math.max(0, Math.abs(chunk.z - z) - city.chunkSize / 2);
       const d2 = dx * dx + dz * dz + y * y;
       chunk.mesh.visible = d2 < (chunk.range + (chunk.mesh.visible ? 60 : 0)) ** 2;
+    }
+    for (const { x: cx, z: cz, mesh } of treeLods) {
+      const dx = Math.max(0, Math.abs(cx - x) - city.chunkSize / 2);
+      const dz = Math.max(0, Math.abs(cz - z) - city.chunkSize / 2);
+      mesh.geometry = dx * dx + dz * dz + y * y < (mesh.geometry === crown ? 330 : 280) ** 2 ? crown : distantCrown;
     }
   }
 

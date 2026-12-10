@@ -53,40 +53,6 @@ function buildingAtlas() {
     }
   }
 
-  const walls = ["#6c8595", "#c3ad91", "#a07564", "#d8cbb5", "#53616a", "#c5b9a1"];
-  walls.forEach((wall, i) => paint(i, () => {
-    const glazed = i === 0 || i === 4;
-    material(wall, glazed ? 0.045 : 0.12);
-    if (i === 2 || i === 5) {
-      for (let y = 3; y < TILE; y += i === 2 ? 7 : 18) {
-        rect("rgba(238,223,202,0.28)", 0, y, TILE, 1);
-        for (let x = (y % 2) * 13 + 1; x < TILE; x += 26) rect("rgba(238,223,202,0.28)", x, y, 1, i === 2 ? 7 : 18);
-      }
-    }
-    if (glazed || i === 1) {
-      const trim = glazed ? "#415560" : "#4e5350";
-      pane(3, 11, 106, glazed ? 88 : 62, trim, i === 1);
-      for (const x of [37, 74]) rect(trim, x, 11, glazed ? 4 : 3, glazed ? 88 : 62);
-      rect(glazed ? "#374952" : "#908678", 0, 98, TILE, 4);
-      if (i === 4) for (const x of [2, 37, 74, 107]) rect("#8d9493", x, 0, 3, TILE);
-    } else {
-      const trim = i === 2 ? "#cdb498" : "#9b8a76";
-      pane(18, 17, 32, 54, trim);
-      pane(62, 17, 32, 54, trim, true);
-      if (i === 3) {
-        rect("rgba(65,58,51,0.26)", 11, 77, 90, 15);
-        rect("#a29683", 12, 62, 88, 17);
-        for (let x = 15; x < 98; x += 6) rect("#5a605b", x, 61, 2, 14);
-        rect("#dbcfb8", 11, 75, 90, 5);
-      } else {
-        rect("#d0bda2", 14, 71, 40, 3);
-        rect("#d0bda2", 58, 71, 40, 3);
-      }
-    }
-    rect("rgba(33,29,24,0.18)", 0, 105, TILE, 3);
-    if (!glazed) rect("rgba(255,241,218,0.35)", 0, 109, TILE, 3);
-  }));
-
   ["#4f3433", "#426755", "#324d62", "#8c6441"].forEach((col, i) => paint(6 + i, () => {
     material("#777068", 0.10);
     pane(7, 35, 98, 69, "#494947", true);
@@ -155,11 +121,11 @@ export function flightFacade(night: number) {
       attribute vec4 aParams;
       attribute vec2 aTrim;
       varying vec3 cityPos;
-      varying vec3 cityNormal;
-      varying vec4 cityBox;
-      varying vec4 cityParams;
-      varying vec2 cityTrim;
-      varying float cityUpper;
+      flat varying vec3 cityNormal;
+      flat varying vec4 cityBox;
+      flat varying vec4 cityParams;
+      flat varying vec2 cityTrim;
+      flat varying float cityUpper;
     `).replace("#include <begin_vertex>", `#include <begin_vertex>
       cityPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
       cityNormal = normal;
@@ -172,17 +138,26 @@ export function flightFacade(night: number) {
       uniform sampler2D cityAtlas;
       uniform float cityNight;
       varying vec3 cityPos;
-      varying vec3 cityNormal;
-      varying vec4 cityBox;
-      varying vec4 cityParams;
-      varying vec2 cityTrim;
-      varying float cityUpper;
-      vec3 cityTile(float tile, vec2 uv) {
+      flat varying vec3 cityNormal;
+      flat varying vec4 cityBox;
+      flat varying vec4 cityParams;
+      flat varying vec2 cityTrim;
+      flat varying float cityUpper;
+      vec3 cityTile(float tile, vec2 uv, vec2 dx, vec2 dy) {
         vec2 st = (vec2(mod(tile, 4.0), floor(tile * 0.25)) + 0.0625 + fract(uv) * 0.875) * 0.25;
-        return textureGrad(cityAtlas, st, dFdx(uv) * 0.21875, dFdy(uv) * 0.21875).rgb;
+        return textureGrad(cityAtlas, st, dx * 0.21875, dy * 0.21875).rgb;
       }
       float cityGlass;
       vec3 cityEmission;
+      float mullion(float cell, float pixel, float width) {
+        float distanceToEdge = abs(fract(cell + 0.5) - 0.5);
+        float line = 1.0 - smoothstep(max(0.0, width - pixel * 0.5), width + pixel * 0.5, distanceToEdge);
+        return mix(line, width * 2.0, smoothstep(0.14, 0.65, pixel));
+      }
+      float facadeRect(vec2 p, vec2 halfSize, vec2 pixel) {
+        vec2 mask = 1.0 - smoothstep(halfSize - pixel * 0.5, halfSize + pixel * 0.5, abs(p));
+        return mask.x * mask.y;
+      }
     `).replace("#include <color_fragment>", `#include <color_fragment>
       float style = floor(cityParams.x + 0.5);
       float seed = cityParams.y;
@@ -200,11 +175,17 @@ export function flightFacade(night: number) {
       float cells = max(1.0, floor(length / span + 0.5));
       float bay = (along / length + 0.5) * cells;
       float row = (rise - (type == 1.0 ? 4.4 : 0.0)) / (style < 1.5 || style == 4.0 ? 4.0 : 3.2);
+      vec2 footprint = fwidth(vec2(bay, row));
+      vec2 mortarPixel = max(fwidth(vec2(along * 3.2, rise * 6.25)), vec2(0.0001));
+      float detail = 1.0 - smoothstep(0.06, 0.48, max(footprint.x, footprint.y));
+      vec3 viewDir = normalize(cameraPosition - cityPos);
+      bool curtain = (style < 0.5 || style == 4.0) && !roof && type < 1.5;
       float store = floor(fract(seed * 17.0 + floor(bay) * 0.37) * 4.0);
       float tile = roof ? (industrial ? 12.0 : (style == 2.0 || style == 3.0) && seed > 0.36 ? 10.0 : 11.0) : style;
       vec2 coord = roof ? cityPos.xz / (industrial ? 5.0 : 4.0) : vec2(bay, -row);
       bool shop = type == 1.0 && rise < 4.4 && !roof;
       if (shop) {
+        curtain = false;
         tile = 6.0 + store;
         coord.y = 1.0 - clamp(rise / 4.4, 0.012, 0.988);
       } else if (type > 1.5 && !roof) {
@@ -212,10 +193,56 @@ export function flightFacade(night: number) {
         coord.y = 1.0 - clamp(rise / max(1.0, cityUpper - base), 0.012, 0.988);
       }
       if (cityTrim.x > 0.0 && (roof || (type > 1.5 && !industrial))) tile = cityTrim.x;
-      vec3 surface = cityTile(tile, coord);
-      cityGlass = roof ? 0.0 : smoothstep(0.017, 0.095, surface.b - surface.r);
+      vec2 atlasDx = dFdx(coord);
+      vec2 atlasDy = dFdy(coord);
+      float panel = fract(dot(floor(vec2(bay * 2.0, row)), vec2(0.7548777, 0.5698403)) + seed * 5.17);
       vec3 district = industrial ? vec3(0.90, 1.02, 1.16) : riverside ? vec3(0.80, 1.11, 1.19) : vec3(1.22, 1.01, 0.84);
-      surface *= district * (0.80 + 0.36 * seed);
+      vec3 surface;
+      if (curtain) {
+        vec3 reflected = reflect(-viewDir, cityNormal);
+        float sky = smoothstep(-0.46, 0.16, reflected.y);
+        float fresnel = pow(1.0 - clamp(dot(viewDir, cityNormal), 0.0, 1.0), 3.0);
+        vec3 glass = mix(vec3(0.075, 0.127, 0.15), vec3(0.19, 0.29, 0.35), sky);
+        glass = mix(glass, vec3(0.34, 0.41, 0.43), fresnel * 0.52);
+        glass *= (0.85 + seed * 0.28) * (1.0 + detail * (0.06 * sin(floor(row) * 1.9 + seed * 5.0) + 0.14 * (panel - 0.5)));
+        glass = mix(glass, vec3(0.34, 0.28, 0.20), step(0.97, panel) * detail * 0.32);
+        float frame = max(mullion(bay * 2.0, footprint.x * 2.0, 0.027), mullion(row, footprint.y, style == 4.0 ? 0.10 : 0.052));
+        surface = mix(glass, vec3(0.112, 0.146, 0.158), frame * 0.82);
+        cityGlass = 1.0 - frame * 0.85;
+      } else if (!roof && !shop && type < 1.5) {
+        bool brick = style == 2.0;
+        vec3 wall = brick ? vec3(0.36, 0.19, 0.13) : style == 1.0 ? vec3(0.39, 0.32, 0.24)
+          : style == 3.0 ? vec3(0.49, 0.40, 0.30) : vec3(0.40, 0.34, 0.26);
+        wall *= district * (0.84 + seed * 0.30);
+        if (brick) {
+          float course = rise * 6.25;
+          float joint = along * 3.2 + mod(floor(course), 2.0) * 0.5;
+          float mortar = max(mullion(joint, mortarPixel.x, 0.026), mullion(course, mortarPixel.y, 0.039));
+          wall = mix(wall, vec3(0.45, 0.36, 0.26), mortar * 0.35);
+        }
+        float repeats = style == 1.0 ? 1.0 : 2.0;
+        vec2 p = vec2(fract(bay * repeats) - 0.5, fract(row) - 0.55);
+        vec2 pixel = max(footprint * vec2(repeats, 1.0), vec2(0.0001));
+        vec2 opening = vec2(style == 1.0 ? 0.40 : 0.30, 0.28);
+        float reveal = facadeRect(p, opening + vec2(0.025, 0.018), pixel);
+        float frame = facadeRect(p, opening, pixel);
+        float interior = facadeRect(p, opening - vec2(0.037, 0.038), pixel);
+        float divider = mullion(bay * repeats + 0.5, pixel.x, 0.018);
+        float sill = facadeRect(p + vec2(0.0, 0.302), vec2(opening.x + 0.055, 0.025), pixel);
+        float lintel = facadeRect(p - vec2(0.0, 0.304), vec2(opening.x + 0.035, 0.018), pixel);
+        vec3 glazing = mix(vec3(0.045, 0.059, 0.065), vec3(0.145, 0.188, 0.20), smoothstep(-0.24, 0.23, p.y));
+        float curtainPanel = step(0.59, panel) * smoothstep(-0.08 - pixel.x, -0.08 + pixel.x, -p.x);
+        glazing = mix(glazing, vec3(0.22, 0.185, 0.137), curtainPanel * 0.68);
+        vec3 window = mix(wall, wall * 0.46, reveal);
+        window = mix(window, wall * 1.13, frame);
+        window = mix(window, glazing, interior * (1.0 - divider));
+        window = mix(window, wall * 1.32, max(sill, lintel * 0.7));
+        surface = mix(wall * 0.89, window, detail);
+        cityGlass = interior * detail * (1.0 - divider);
+      } else {
+        surface = cityTile(tile, coord, atlasDx, atlasDy) * district * (0.87 + 0.25 * seed);
+        cityGlass = roof ? 0.0 : smoothstep(0.015, 0.082, surface.b - surface.r) * detail;
+      }
       if (roof) {
         float rim = min(cityBox.z * 0.5 - abs(cityPos.x - cityBox.x), cityBox.w * 0.5 - abs(cityPos.z - cityBox.y));
         surface = mix(surface * 1.24, surface, smoothstep(0.36, 0.65, rim));
@@ -225,14 +252,9 @@ export function flightFacade(night: number) {
         surface = mix(surface, vec3(0.31, 0.28, 0.24) * district, band * 0.73);
         surface *= mix(base < 1.0 ? 0.58 : 0.75, 1.0, smoothstep(0.0, base < 1.0 ? 6.0 : 2.6, rise));
       }
-      vec3 viewDir = normalize(cameraPosition - cityPos);
-      float grazing = 1.0 - abs(dot(viewDir, cityNormal));
-      vec3 skyTint = mix(vec3(0.11, 0.16, 0.20), vec3(0.28, 0.40, 0.55), clamp(viewDir.y * 2.2 + 0.25, 0.0, 1.0));
-      surface = mix(surface, skyTint * (0.72 + 0.55 * seed), cityGlass * grazing * (0.78 - 0.65 * cityNight));
       vec3 sunDir = normalize(vec3(-0.62 + 0.26 * (seed - 0.5), 0.19 + seed * 0.10, -0.55));
       float glint = pow(max(0.0, dot(reflect(-sunDir, cityNormal), viewDir)), 44.0);
-      float lit = fract(sin(dot(floor(vec2(bay, row)) + seed, vec2(127.1, 311.7))) * 43758.5453);
-      cityEmission = vec3(1.0, 0.75, 0.42) * cityGlass * (step(0.68, lit) * (0.025 + cityNight * 0.45) + glint * (0.1 + seed * 0.55));
+      cityEmission = vec3(1.0, 0.75, 0.42) * cityGlass * (step(0.92, panel) * detail * cityNight * 0.45 + glint * (0.06 + seed * 0.35));
       float lip = 1.0 - smoothstep(0.54, 0.96, cityUpper - cityPos.y);
       if (cityTrim.y > 0.0) cityEmission += mix(vec3(0.25, 0.65, 1.0), vec3(1.0, 0.53, 0.19), seed) * lip * (0.26 + cityNight);
       diffuseColor.rgb *= surface;
