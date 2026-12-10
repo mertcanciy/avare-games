@@ -7,8 +7,8 @@ import { makeFacadeAttributes } from "../shared/facade";
 import { asphaltTexture, roadMarkingTexture } from "../shared/streetAssets";
 import { mulberry32 } from "../shared/cityGen";
 import type { FlightCityData } from "./city";
-import { chunkDetails } from "./cityDetails";
-import { flightFacade, flightPaving, flightWater } from "./cityMaterials";
+import { avenueTraffic, chunkDetails } from "./cityDetails";
+import { applyGroundOcclusion, cityGroundOcclusion, flightFacade, flightPaving, flightWater } from "./cityMaterials";
 
 type Batch = {
   mesh: THREE.InstancedMesh;
@@ -117,6 +117,9 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   const paving = flightPaving();
   const greenery = new THREE.MeshStandardMaterial({ roughness: 1 });
   const roads = new THREE.MeshStandardMaterial({ map: asphalt, color: "#d1c7b9", roughness: 0.95 });
+  const occlusion = cityGroundOcclusion(city);
+  applyGroundOcclusion(paving, occlusion, half);
+  applyGroundOcclusion(roads, occlusion, half);
   const water = flightWater(night, canal);
   const outside = new THREE.MeshStandardMaterial({ map: fields, roughness: 1 });
   const marking = new THREE.MeshBasicMaterial({
@@ -192,6 +195,32 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     o.scale.set(t.w, t.d, 1);
   }, (t, c) => c.set(t.color)));
 
+  const cars = avenueTraffic(city);
+  const trafficParts = cars.flatMap(car => [{ ...car, cabin: false }, { ...car, cabin: true }]);
+  const traffic = append(root, batch("Avenue traffic", box, hardscape, trafficParts, (car, o) => {
+    o.scale.set(car.cabin ? 1.55 : 2.10, car.cabin ? 0.50 : 0.68, car.length * (car.cabin ? 0.60 : 1));
+  }, (car, c) => c.set(car.cabin ? "#344954" : car.color)), false, false);
+  traffic.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  traffic.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.SQRT2 * half + 3);
+  const travel = half * 2 - roadWidth;
+  let trafficAt = -1;
+  function updateTraffic(time: number) {
+    if (time - trafficAt < 1 / 30) return;
+    trafficAt = time;
+    const { matrix, rotation, position, scale } = transform;
+    rotation.set(0, 0, 0);
+    for (let i = 0; i < trafficParts.length; i++) {
+      const car = trafficParts[i];
+      const z = THREE.MathUtils.euclideanModulo(car.phase * travel + car.velocity * time, travel) - travel * 0.5;
+      position.set(car.x, car.cabin ? 1.03 : 0.47, z);
+      scale.set(car.cabin ? 1.55 : 2.10, car.cabin ? 0.50 : 0.68, car.length * (car.cabin ? 0.60 : 1));
+      transform.updateMatrix();
+      traffic.setMatrixAt(i, matrix);
+    }
+    traffic.instanceMatrix.needsUpdate = true;
+  }
+  updateTraffic(0);
+
   const nearDetails: { x: number; z: number; mesh: THREE.InstancedMesh; range: number }[] = [];
   for (const chunk of chunks) {
     const group = new THREE.Group();
@@ -202,6 +231,12 @@ function makeCityMeshes(city: FlightCityData, night: number) {
       const { aBox, aParams } = makeFacadeAttributes(chunk.buildings);
       geometry.setAttribute("aBox", aBox);
       geometry.setAttribute("aParams", aParams);
+      const trims = new Float32Array(chunk.buildings.length * 2);
+      chunk.buildings.forEach((b, i) => {
+        trims[i * 2] = b.roof === "clay" ? 10 : b.roof === "slate" ? 12 : b.roof === "garden" ? 15 : 0;
+        trims[i * 2 + 1] = b.beacon ? 1 : 0;
+      });
+      geometry.setAttribute("aTrim", new THREE.InstancedBufferAttribute(trims, 2));
       const entry = batch("City buildings", geometry, facade.material, chunk.buildings, (b, o) => {
         o.position.set(b.x, (b.y0 + b.h) / 2, b.z);
         o.scale.set(b.w, b.h - b.y0, b.d);
@@ -231,7 +266,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     if (smallProps.length) detail(append(group, batch("City furniture and roof details", box, hardscape, smallProps, (p, o) => {
       o.position.set(p.x, p.y, p.z);
       o.scale.set(p.w, p.h, p.d);
-    }, (p, c) => c.set(p.color)), false), 340);
+    }, (p, c) => c.set(p.color)), false), 460);
   }
 
   function dispose() {
@@ -244,6 +279,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     facade.dispose();
     asphalt.dispose();
     fields.dispose();
+    occlusion.dispose();
   }
 
   const last = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -259,25 +295,28 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     }
   }
 
-  return { root, updateDetails, dispose };
+  return { root, updateDetails, updateTraffic, dispose };
 }
 
 export default function FlightCity({ city, night }: { city: FlightCityData; night: number }) {
   const group = useRef<THREE.Group>(null);
-  const updateLod = useRef<((position: THREE.Vector3) => void) | null>(null);
+  const updateCity = useRef<((position: THREE.Vector3, time: number) => void) | null>(null);
   useLayoutEffect(() => {
     const parent = group.current!;
-    const { root, updateDetails, dispose } = makeCityMeshes(city, night);
+    const { root, updateDetails, updateTraffic, dispose } = makeCityMeshes(city, night);
     parent.add(root);
-    updateLod.current = updateDetails;
+    updateCity.current = (position, time) => {
+      updateDetails(position);
+      updateTraffic(time);
+    };
     return () => {
       parent.remove(root);
-      updateLod.current = null;
+      updateCity.current = null;
       dispose();
     };
   }, [city, night]);
 
-  useFrame(({ camera }) => updateLod.current?.(camera.position));
+  useFrame(({ camera, clock }) => updateCity.current?.(camera.position, clock.elapsedTime));
 
   return <group ref={group} />;
 }

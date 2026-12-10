@@ -41,10 +41,10 @@ export function chunkDetails(chunk: Chunk, halfBlock: number, canal: FlightCityD
 
   const roof = chunk.roofs.map(p => ({ ...p, y: p.y + p.h / 2, color: "#969a93" }));
   for (const b of chunk.buildings) {
-    if (!b.top || b.w < 12 || b.d < 11 || b.seed < 0.64 || b.solid) continue;
+    if (!b.top || b.w < 12 || b.d < 11 || b.seed < 0.44 || b.solid) continue;
     const x = b.x + b.w * 0.24;
     const z = b.z - b.d * 0.22;
-    roof.push({ x, y: b.h + 0.36, z, w: 2.8, h: 0.72, d: 2.1, color: "#aba89a" });
+    roof.push({ x, y: b.h + 0.55, z, w: 3.7, h: 1.1, d: 2.9, color: "#aba89a" });
     if (b.h > 35 && b.seed > 0.83) {
       roof.push({ x, y: b.h + 1.5, z, w: 0.17, h: 3, d: 0.17, color: "#696e6a" });
       roof.push({ x, y: b.h + 2.58, z, w: 2, h: 0.12, d: 0.12, color: "#696e6a" });
@@ -53,4 +53,21 @@ export function chunkDetails(chunk: Chunk, halfBlock: number, canal: FlightCityD
     }
   }
   return { street: props, roof };
+}
+
+export function avenueTraffic(city: FlightCityData) {
+  const random = mulberry32(328);
+  const spacing = city.blockSize + city.roadWidth;
+  const edge = city.half - city.roadWidth / 2;
+  const palette = ["#d3c3aa", "#a45439", "#3e6870", "#9dafa8", "#30414c", "#cfa64e"];
+  const cars: { x: number; phase: number; velocity: number; color: string; length: number }[] = [];
+  for (let x = -edge + 2 * spacing; x < edge; x += 4 * spacing) {
+    if (Math.abs(x - city.canal.x) < city.canal.width / 2 + 90) continue;
+    for (const direction of [-1, 1]) for (let i = 0; i < 15; i++) {
+      cars.push({ x: x + direction * 4.2, phase: (i + random() * 0.65) / 15,
+        velocity: direction * (11 + random() * 3), color: palette[Math.floor(random() * palette.length)],
+        length: 4.4 + random() * 1.6 });
+    }
+  }
+  return cars;
 }

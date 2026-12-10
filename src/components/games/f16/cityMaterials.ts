@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mulberry32 } from "../shared/cityGen";
+import type { FlightCityData } from "./city";
 
 const SIZE = 128;
 const PADDING = 8;
@@ -103,7 +104,7 @@ function buildingAtlas() {
   }));
 
   paint(10, () => {
-    material("#9e6f50", 0.15);
+    material("#b16d4a", 0.15);
     for (let y = 0; y < TILE; y += 8) {
       rect("#684e41", 0, y, TILE, 2);
       for (let x = (y % 16) * 0.875; x < TILE; x += 14) rect("#bb8863", x, y, 2, 8);
@@ -131,6 +132,10 @@ function buildingAtlas() {
     pane(12, 64, 88, 20, "#4f5a5c");
     for (const x of [33, 55, 77]) rect("#4f5a5c", x, 64, 3, 20);
   });
+  paint(15, () => {
+    material("#68714a", 0.16);
+    for (let y = 2; y < TILE; y += 19) rect("rgba(191,181,137,0.30)", 0, y, TILE, 2);
+  });
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -148,16 +153,19 @@ export function flightFacade(night: number) {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
       attribute vec4 aBox;
       attribute vec4 aParams;
+      attribute vec2 aTrim;
       varying vec3 cityPos;
       varying vec3 cityNormal;
       varying vec4 cityBox;
       varying vec4 cityParams;
+      varying vec2 cityTrim;
       varying float cityUpper;
     `).replace("#include <begin_vertex>", `#include <begin_vertex>
       cityPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
       cityNormal = normal;
       cityBox = aBox;
       cityParams = aParams;
+      cityTrim = aTrim;
       cityUpper = (modelMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0)).y;
     `);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
@@ -167,6 +175,7 @@ export function flightFacade(night: number) {
       varying vec3 cityNormal;
       varying vec4 cityBox;
       varying vec4 cityParams;
+      varying vec2 cityTrim;
       varying float cityUpper;
       vec3 cityTile(float tile, vec2 uv) {
         vec2 st = (vec2(mod(tile, 4.0), floor(tile * 0.25)) + 0.0625 + fract(uv) * 0.875) * 0.25;
@@ -202,9 +211,10 @@ export function flightFacade(night: number) {
         tile = industrial ? 14.0 : 13.0;
         coord.y = 1.0 - clamp(rise / max(1.0, cityUpper - base), 0.012, 0.988);
       }
+      if (cityTrim.x > 0.0 && (roof || (type > 1.5 && !industrial))) tile = cityTrim.x;
       vec3 surface = cityTile(tile, coord);
       cityGlass = roof ? 0.0 : smoothstep(0.017, 0.095, surface.b - surface.r);
-      vec3 district = industrial ? vec3(0.96, 1.01, 1.10) : riverside ? vec3(0.87, 1.09, 1.13) : vec3(1.14, 1.01, 0.91);
+      vec3 district = industrial ? vec3(0.90, 1.02, 1.16) : riverside ? vec3(0.80, 1.11, 1.19) : vec3(1.22, 1.01, 0.84);
       surface *= district * (0.80 + 0.36 * seed);
       if (roof) {
         float rim = min(cityBox.z * 0.5 - abs(cityPos.x - cityBox.x), cityBox.w * 0.5 - abs(cityPos.z - cityBox.y));
@@ -213,20 +223,92 @@ export function flightFacade(night: number) {
       } else {
         float band = max(1.0 - smoothstep(0.32, 0.72, cityUpper - cityPos.y), 1.0 - smoothstep(0.22, 0.68, edge));
         surface = mix(surface, vec3(0.31, 0.28, 0.24) * district, band * 0.73);
-        surface *= mix(0.62, 1.0, smoothstep(0.0, 5.0, cityPos.y));
+        surface *= mix(base < 1.0 ? 0.58 : 0.75, 1.0, smoothstep(0.0, base < 1.0 ? 6.0 : 2.6, rise));
       }
       vec3 viewDir = normalize(cameraPosition - cityPos);
       float grazing = 1.0 - abs(dot(viewDir, cityNormal));
       vec3 skyTint = mix(vec3(0.11, 0.16, 0.20), vec3(0.28, 0.40, 0.55), clamp(viewDir.y * 2.2 + 0.25, 0.0, 1.0));
-      surface = mix(surface, skyTint, cityGlass * grazing * (0.78 - 0.65 * cityNight));
+      surface = mix(surface, skyTint * (0.72 + 0.55 * seed), cityGlass * grazing * (0.78 - 0.65 * cityNight));
+      vec3 sunDir = normalize(vec3(-0.62 + 0.26 * (seed - 0.5), 0.19 + seed * 0.10, -0.55));
+      float glint = pow(max(0.0, dot(reflect(-sunDir, cityNormal), viewDir)), 44.0);
       float lit = fract(sin(dot(floor(vec2(bay, row)) + seed, vec2(127.1, 311.7))) * 43758.5453);
-      cityEmission = vec3(1.0, 0.75, 0.42) * cityGlass * step(0.68, lit) * (0.026 + cityNight * 0.45);
+      cityEmission = vec3(1.0, 0.75, 0.42) * cityGlass * (step(0.68, lit) * (0.025 + cityNight * 0.45) + glint * (0.1 + seed * 0.55));
+      float lip = 1.0 - smoothstep(0.54, 0.96, cityUpper - cityPos.y);
+      if (cityTrim.y > 0.0) cityEmission += mix(vec3(0.25, 0.65, 1.0), vec3(1.0, 0.53, 0.19), seed) * lip * (0.26 + cityNight);
       diffuseColor.rgb *= surface;
     `).replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.18, cityGlass);")
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityEmission;");
   };
   material.customProgramCacheKey = () => "flight-city-atlas";
   return { material, dispose: () => { material.dispose(); atlas.dispose(); } };
+}
+
+export function cityGroundOcclusion(city: FlightCityData) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1024;
+  const g = canvas.getContext("2d")!;
+  const scale = canvas.width / (city.half * 2);
+  const buildings = city.chunks.flatMap(chunk => chunk.buildings);
+  g.fillStyle = "white";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.scale(scale, scale);
+  g.translate(city.half, city.half);
+  for (const { x, z, h, y0, w, d } of buildings) {
+    const low = Math.min(0.38 * y0, 25);
+    const dx = Math.min(h * 0.48, 68);
+    const dz = Math.min(h * 0.42, 60);
+    const x0 = x - w / 2;
+    const x1 = x + w / 2;
+    const z0 = z - d / 2;
+    const z1 = z + d / 2;
+    g.fillStyle = "rgba(22,27,32,0.10)";
+    g.beginPath();
+    g.moveTo(x0 + low, z0 + low);
+    g.lineTo(x1 + low, z0 + low);
+    g.lineTo(x1 + dx, z0 + dz);
+    g.lineTo(x1 + dx, z1 + dz);
+    g.lineTo(x0 + dx, z1 + dz);
+    g.lineTo(x0 + low, z1 + low);
+    g.closePath();
+    g.fill();
+    if (y0 > 0) continue;
+    g.fillStyle = "rgba(30,35,42,0.12)";
+    g.fillRect(x0 - 2.7, z0 - 2.7, w + 5.4, d + 5.4);
+    g.fillStyle = "rgba(17,23,28,0.18)";
+    g.fillRect(x0 - 1.1, z0 - 1.1, w + 2.2, d + 2.2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+export function applyGroundOcclusion(material: THREE.MeshStandardMaterial, texture: THREE.Texture, half: number) {
+  const compile = material.onBeforeCompile;
+  const cacheKey = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    compile(shader, renderer);
+    shader.uniforms.cityGroundAO = { value: texture };
+    shader.uniforms.cityGroundScale = { value: 0.5 / half };
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
+      varying vec3 occlusionPos;
+    `).replace("#include <begin_vertex>", `#include <begin_vertex>
+      vec4 groundPoint = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        groundPoint = instanceMatrix * groundPoint;
+      #endif
+      occlusionPos = (modelMatrix * groundPoint).xyz;
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
+      uniform sampler2D cityGroundAO;
+      uniform float cityGroundScale;
+      varying vec3 occlusionPos;
+    `).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      float buildingShade = texture2D(cityGroundAO, occlusionPos.xz * cityGroundScale + 0.5).r;
+      diffuseColor.rgb *= mix(buildingShade, 1.0, smoothstep(0.5, 2.0, occlusionPos.y));
+    `);
+  };
+  material.customProgramCacheKey = () => cacheKey + "-city-ground-occlusion";
 }
 
 export function flightPaving() {

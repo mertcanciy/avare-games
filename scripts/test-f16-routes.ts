@@ -65,6 +65,19 @@ test("outer districts have collision-backed inset crowns without raising the sky
   assert.equal(Math.max(...buildings.map((b) => b.h)), 226);
 });
 
+test("roof and skyline details share the indexed volumes used for turn-back clearance", () => {
+  const beacons = buildings.filter((b) => b.beacon && b.y0 > 45);
+  const ridges = buildings.filter((b) => b.solid && b.roof === "clay" && b.y0 > 1);
+  assert.ok(beacons.length > 20 && ridges.length > 100);
+  for (const b of [...beacons, ...ridges]) {
+    const nearby: typeof buildings = [];
+    city.nearbyBuildings(b.x, b.h, b.z, nearby);
+    assert.ok(nearby.includes(b));
+  }
+  assert.equal(getReturnAltitude(city), Math.max(...buildings.map((b) => b.h)) + 12);
+  assert.equal(getReturnAltitude(city), 238);
+});
+
 function checkClear(p: Vector3, radius: number, name: string) {
   const label = `${name} at ${p.toArray().map((axis) => axis.toFixed(1)).join(", ")}`;
   assert.ok(p.y > radius && Math.abs(p.x) <= city.half && Math.abs(p.z) <= city.half, label);
