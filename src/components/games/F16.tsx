@@ -18,6 +18,7 @@ import Cockpit, { EYE, makeHudData } from "./f16/Cockpit";
 import Explosion, { type ExplosionHandle } from "./f16/Explosion";
 import FlightCity from "./f16/FlightCity";
 import { createFlightCity } from "./f16/city";
+import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_BUFFER, RETURN_CLIMB_PITCH, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "./f16/edgeReturn";
 import { Ribbon } from "./f16/Ribbon";
 import RouteGates from "./f16/RouteGates";
 import { advanceRoute, DEFAULT_ROUTE, getFlightRoute, newRouteRun, routeMedal, type FlightRoute, type Gate, type RouteId } from "./f16/routes";
@@ -29,11 +30,6 @@ const ACCENT = getGame("f16")!.accent;
 const PRESET = "golden" as const;
 const SUB = 1 / 120;
 const CRASH_RESET = 3.2;
-const RETURN_MARGIN = 260;
-const RETURN_BUFFER = 25;
-const RETURN_TURN_RATE = 0.65;
-const RETURN_CLIMB_PITCH = 0.72;
-const RETURN_ROOF_MARGIN = 12;
 const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
 const SHOWCASE_HEADING = 0.48;
 const SHOWCASE_VIEWS: Record<PreviewCamera, { angle: number; elevation: number; distance: number }> = {
@@ -264,13 +260,7 @@ function F16Scene({
   const photo = useMemo(() => readPhoto(), []);
   const city = useMemo(() => createFlightCity(), []);
   const returnBoundary = city.half + RETURN_MARGIN;
-  const returnAltitude = useMemo(() => {
-    let roof = 0;
-    for (const chunk of city.chunks) {
-      for (const building of chunk.buildings) roof = Math.max(roof, building.h);
-    }
-    return roof + RETURN_ROOF_MARGIN;
-  }, [city]);
+  const returnAltitude = useMemo(() => getReturnAltitude(city), [city]);
   const runRef = useRef(newRouteRun());
   const needsLaunch = useRef(true);
 
@@ -806,7 +796,7 @@ function F16Scene({
         if (k.has("KeyS")) stt.throttle = Math.max(0, stt.throttle - 0.55 * h);
       }
       const abNow = (k.has("ShiftLeft") || k.has("ShiftRight") || virtualThrottle.ab) && stt.throttle > 0.5;
-      const targetSpeed = (32 + stt.throttle * 108) * (abNow ? 1.45 : 1);
+      const targetSpeed = getTargetSpeed(stt.throttle, abNow);
       const authority = THREE.MathUtils.clamp(stt.speed / 70, 0.3, 1.1);
 
       // Only look for a return within reach of the edge on the upcoming turn.
@@ -814,8 +804,7 @@ function F16Scene({
       const turnRadius = turnSpeed / RETURN_TURN_RATE;
       const rollIn = turnSpeed * 0.6;
       const climbHeight = Math.max(0, returnAltitude - stt.pos.y);
-      const climbRun = climbHeight / Math.tan(RETURN_CLIMB_PITCH) +
-        THREE.MathUtils.smoothstep(climbHeight, 0, 40) * turnSpeed * 0.8;
+      const climbRun = getReturnClimbRun(climbHeight, turnSpeed);
       const { x, z } = stt.pos;
       const clearX = returnBoundary - Math.abs(x);
       const clearZ = returnBoundary - Math.abs(z);
@@ -827,12 +816,8 @@ function F16Scene({
         headingError = Math.atan2(Math.sin(target - heading), Math.cos(target - heading));
         if (!stt.edgeReturn) {
           const turn = Math.sign(headingError);
-          const outX = Math.sin(heading) * Math.sign(x);
-          const outZ = Math.cos(heading) * Math.sign(z);
           // Budget a straight climb above the rooftops before the turn cuts across streets.
-          const straightRun = rollIn + climbRun;
-          if ((outX > 0 && clearX < RETURN_BUFFER + straightRun * outX + turnRadius * (1 + turn * Math.cos(heading) * Math.sign(x))) ||
-              (outZ > 0 && clearZ < RETURN_BUFFER + straightRun * outZ + turnRadius * (1 - turn * Math.sin(heading) * Math.sign(z)))) {
+          if (shouldStartReturn(x, z, clearX, clearZ, heading, turn, turnRadius, rollIn + climbRun)) {
             stt.edgeReturn = turn;
             stt.returnClimbHeading = climbHeight > 0 ? heading : null;
             stt.barrelT = 0;

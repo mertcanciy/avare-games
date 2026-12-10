@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { CatmullRomCurve3, Vector3 } from "three";
 import { createFlightCity } from "../src/components/games/f16/city";
+import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "../src/components/games/f16/edgeReturn";
 import { advanceRoute, FLIGHT_ROUTES, newRouteRun, routeMedal, type Gate } from "../src/components/games/f16/routes";
 
 const city = createFlightCity();
@@ -88,6 +89,32 @@ for (const route of FLIGHT_ROUTES) {
     }
   });
 }
+
+test("every route ring stays inside the turn-back margin on a level full-afterburner approach", () => {
+  const boundary = city.half + RETURN_MARGIN;
+  const altitude = getReturnAltitude(city);
+  const speed = getTargetSpeed(1, true);
+  for (const route of FLIGHT_ROUTES) {
+    route.gates.forEach((gate, index) => {
+      for (let i = 0; i < 48; i++) {
+        const angle = i * Math.PI / 24;
+        const side = Math.cos(angle) * gate.radius;
+        const x = gate.x + gate.nz * side;
+        const y = gate.y + Math.sin(angle) * gate.radius;
+        const z = gate.z - gate.nx * side;
+        const error = Math.atan2(-x, -z) - gate.yaw;
+        const turn = Math.sign(Math.atan2(Math.sin(error), Math.cos(error)));
+        const climbRun = getReturnClimbRun(Math.max(0, altitude - y), speed);
+        assert.equal(
+          shouldStartReturn(x, z, boundary - Math.abs(x), boundary - Math.abs(z), gate.yaw, turn,
+            speed / RETURN_TURN_RATE, speed * 0.6 + climbRun),
+          false,
+          `${route.id} gate ${index + 1} triggers turn-back`,
+        );
+      }
+    });
+  }
+});
 
 test("the canal gates fly below three solid bridge decks", () => {
   const under = canal.gates.filter((gate) => city.bridges.some((bridge) =>
