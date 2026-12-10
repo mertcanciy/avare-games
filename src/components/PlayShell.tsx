@@ -13,6 +13,7 @@ import { MUSIC } from "@/lib/music";
 import { GAME_COMPONENTS } from "@/components/games";
 import FlightMenu from "@/components/games/f16/FlightMenu";
 import { DEFAULT_PLANE, PLANE_STORAGE_KEY, isPlaneId, type PlaneId, type PreviewCamera } from "@/components/games/f16/planes";
+import { DEFAULT_ROUTE, type RouteId } from "@/components/games/f16/routes";
 import TouchControls, { TOUCH_HELP } from "@/components/games/shared/TouchControls";
 import { useIsPortrait, useIsTouch } from "@/components/games/shared/useDevice";
 import { measureDisplayHz } from "@/components/games/shared/input";
@@ -64,6 +65,8 @@ export default function PlayShell({ game }: { game: GameInfo }) {
   const showFlightMenu = f16 && phase === "start";
   const preferredPlane = useSyncExternalStore(noop, f16 ? storedPlane : defaultPlane, defaultPlane);
   const [chosenPlane, setChosenPlane] = useState<PlaneId | null>(null);
+  const [routeId, setRouteId] = useState<RouteId>(DEFAULT_ROUTE);
+  const openRouteMenu = useCallback(() => setPhase("start"), []);
   const [previewCamera, setPreviewCamera] = useState<PreviewCamera>("orbit");
   const planeId = chosenPlane ?? preferredPlane;
   const choosePlane = useCallback((id: PlaneId) => {
@@ -219,7 +222,7 @@ export default function PlayShell({ game }: { game: GameInfo }) {
   return (
     <main className="relative h-dvh w-full touch-none overflow-hidden overscroll-none bg-[#c9d4de] select-none">
       {hydrated && hzReady && (f16 ? (
-        <FlightGame started={started} planeId={planeId} previewCamera={showFlightMenu ? previewCamera : undefined} />
+        <FlightGame started={started} planeId={planeId} routeId={routeId} previewCamera={showFlightMenu ? previewCamera : undefined} onRouteMenu={openRouteMenu} />
       ) : <GameComponent started={started} />)}
 
       {/* top-left: way back + where you are (compact on phones) */}
@@ -283,8 +286,10 @@ export default function PlayShell({ game }: { game: GameInfo }) {
       {showFlightMenu && (
         <FlightMenu
           planeId={planeId}
+          routeId={routeId}
           previewCamera={previewCamera}
           onPlane={choosePlane}
+          onRoute={setRouteId}
           onCamera={setPreviewCamera}
           begin={begin}
           ready={hydrated && hzReady}
@@ -325,6 +330,11 @@ export default function PlayShell({ game }: { game: GameInfo }) {
                     {phase === "paused" ? "Devam et" : "Başlat"}
                   </Pill>
                   {hydrated && !touch && <SongToggle />}
+                  {phase === "paused" && f16 && (
+                    <button type="button" onClick={openRouteMenu} className="inline-flex min-h-11 cursor-pointer items-center text-[15px] font-medium text-ink underline underline-offset-4">
+                      Rota seç
+                    </button>
+                  )}
                   {phase === "paused" && (
                     <Link href="/games" className="inline-flex min-h-11 items-center text-[15px] font-medium text-ink underline underline-offset-4">
                       Oyunlardan çık

@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { getFacadeMaterial, makeFacadeAttributes } from "../shared/facade";
 import { asphaltTexture, roadMarkingTexture } from "../shared/streetAssets";
 import { mulberry32 } from "../shared/cityGen";
-import type { CityTile, FlightCityData } from "./city";
+import type { FlightCityData } from "./city";
 
 type Batch = {
   mesh: THREE.InstancedMesh;
@@ -92,17 +92,7 @@ function fieldGeometry(half: number) {
 }
 
 function canalGeometry(city: FlightCityData) {
-  const edges = [-city.half];
-  for (const bridge of city.bridges) edges.push(bridge.z - bridge.d / 2, bridge.z + bridge.d / 2);
-  edges.push(city.half);
-  const geometry = new THREE.PlaneGeometry(city.canal.width, city.half * 2, 1, edges.length - 1);
-  const position = geometry.attributes.position;
-  for (let i = 0; i < edges.length; i++) {
-    position.setY(2 * i, -edges[i]);
-    position.setY(2 * i + 1, -edges[i]);
-  }
-  // Keep the spans between bridge decks, with no depth overlap beneath a deck.
-  geometry.setIndex(Array.from(geometry.index!.array).filter((_, i) => Math.floor(i / 6) % 2 === 0));
+  const geometry = new THREE.PlaneGeometry(city.canal.width, city.half * 2);
   geometry.rotateX(groundNormal);
   geometry.translate(city.canal.x, 0, 0);
   return geometry;
@@ -169,14 +159,11 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     return entry.mesh;
   }
 
-  function slabs(tiles: CityTile[], height: number, bottom: number) {
-    return batch("City blocks", box, hardscape, tiles, (t, o) => {
-      o.position.set(t.x, bottom + height / 2, t.z);
-      o.scale.set(t.w, height, t.d);
-    }, (t, c) => c.set(t.color));
-  }
-
-  append(root, slabs(city.bridges, 0.45, -0.44));
+  append(root, batch("Canal bridges", box, hardscape, city.bridgeParts, (p, o) => {
+    o.position.set(p.x, p.y, p.z);
+    o.scale.set(p.w, p.h, p.d);
+    o.rotation.z = p.roll;
+  }, (p, c) => c.set(p.color)), true);
   const surfaces = chunks.flatMap(chunk => [
     ...chunk.tiles.map(t => ({ ...t, height: 0.18 })),
     ...chunk.greens.map(t => ({ ...t, height: 0.26 })),

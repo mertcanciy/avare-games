@@ -18,8 +18,27 @@ export type CityTile = { x: number; z: number; w: number; d: number; color: stri
 export type CityTree = { x: number; z: number; s: number; r: number };
 export type CityVolume = Building & { solid?: boolean };
 
+const BRIDGE_CLEARANCE = 28;
+const BRIDGE_THICKNESS = 2.6;
+const BRIDGE_APPROACH = 77;
+
+function bridgeParts(bridge: CityTile) {
+  const { x, z, w, d } = bridge;
+  const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
+  const slope = Math.atan2(top, BRIDGE_APPROACH);
+  return [
+    { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85" },
+    ...[-1, 1].flatMap((side) => [
+      { x: x + side * (w / 2 - 7), y: BRIDGE_CLEARANCE / 2, z, w: 5, h: BRIDGE_CLEARANCE, d: d - 3, roll: 0, color: "#8f8a80" },
+      { x: x + side * (w / 2 + BRIDGE_APPROACH / 2), y: top / 2 - BRIDGE_THICKNESS / 2, z,
+        w: Math.hypot(BRIDGE_APPROACH, top), h: BRIDGE_THICKNESS, d, roll: -side * slope, color: "#777d85" },
+      { x, y: top + 0.65, z: z + side * (d / 2 - 0.5), w, h: 1.3, d: 0.8, roll: 0, color: "#acb5bf" },
+    ]),
+  ].map(part => ({ ...part, cos: Math.cos(part.roll), sin: Math.sin(part.roll) }));
+}
+
 export function createFlightCity() {
-  // Preserve the original blocks around the ring course and spawn.
+  // Preserve the original city center.
   const core = generateCity({ ...COURSE_GRID, seed: 11, maxHeight: 175, towerChance: 0.2, skyline: false });
   const buildings: CityVolume[] = [...core.buildings];
   const tiles: CityTile[] = core.blockCenters.map(({ x, z }) => ({ x, z, w: blockSize, d: blockSize, color: "#a6a49a" }));
@@ -91,7 +110,7 @@ export function createFlightCity() {
   for (let i = 0; i <= BLOCKS; i++) {
     if (isBridge(i)) bridges.push({ x: canal.x, z: road(i), w: canal.width, d: roadWidth, color: "#716c65" });
     for (let j = 0; j < BLOCKS; j++) {
-      if ((j < CANAL_FIRST || j > CANAL_LAST) || isBridge(i)) marks.push({ x: block(j), z: road(i), turn: false });
+      if (j < CANAL_FIRST || j > CANAL_LAST) marks.push({ x: block(j), z: road(i), turn: false });
       if (i <= CANAL_FIRST || i > CANAL_LAST) marks.push({ x: road(i), z: block(j), turn: true });
     }
   }
@@ -137,7 +156,24 @@ export function createFlightCity() {
     }
   }
 
-  return { half: HALF, chunkSize: CHUNK, blockSize, roadWidth, chunks, bridges, canal, nearbyBuildings };
+  const spans = bridges.map(bridgeParts);
+  function hitsBridge(x: number, y: number, z: number, radius: number) {
+    if (Math.abs(x - canal.x) > canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius ||
+        y > BRIDGE_CLEARANCE + BRIDGE_THICKNESS + 1.3 + radius) return false;
+    for (let i = 0; i < bridges.length; i++) {
+      if (Math.abs(z - bridges[i].z) > roadWidth / 2 + radius) continue;
+      for (const part of spans[i]) {
+        if (Math.abs(z - part.z) > part.d / 2 + radius) continue;
+        const dx = x - part.x;
+        const dy = y - part.y;
+        if (Math.abs(dx * part.cos + dy * part.sin) <= part.w / 2 + radius &&
+            Math.abs(dy * part.cos - dx * part.sin) <= part.h / 2 + radius) return true;
+      }
+    }
+    return false;
+  }
+
+  return { half: HALF, chunkSize: CHUNK, blockSize, roadWidth, chunks, bridges, bridgeParts: spans.flat(), canal, nearbyBuildings, hitsBridge };
 }
 
 export type FlightCityData = ReturnType<typeof createFlightCity>;
