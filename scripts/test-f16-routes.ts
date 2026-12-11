@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { CatmullRomCurve3, Vector3 } from "three";
 import { createFlightCity } from "../src/components/games/f16/city";
 import bridgeSpan from "../src/components/games/f16/bridgeSpan.json";
+import { FLIGHT_STEP, MAX_FLIGHT_SPEED, NO_HIT, sweepBuildings, sweepGround } from "../src/components/games/f16/collision";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "../src/components/games/f16/edgeReturn";
 import { advanceRoute, advanceRouteFlight, FLIGHT_ROUTES, newRouteFlight, newRouteRun, routeMedal, toggleRoute, type Gate } from "../src/components/games/f16/routes";
 
@@ -167,12 +168,23 @@ for (const route of FLIGHT_ROUTES) {
     const steps = 480;
     let lastPoint = path.getPoint(0);
     let lastTangent = path.getTangent(0);
+    const start = new Vector3();
+    const end = new Vector3();
     for (let i = 1; i <= steps; i++) {
       const point = path.getPoint(i / steps);
       const tangent = path.getTangent(i / steps);
       checkClear(point, 7, route.name);
       const turn = tangent.angleTo(lastTangent);
       assert.ok(point.distanceTo(lastPoint) >= turn * 220, `turn radius: ${route.name} at t=${i / steps}`);
+      const ticks = Math.ceil(lastPoint.distanceTo(point) / (MAX_FLIGHT_SPEED * FLIGHT_STEP));
+      for (let tick = 0; tick < ticks; tick++) {
+        start.lerpVectors(lastPoint, point, tick / ticks);
+        end.lerpVectors(lastPoint, point, (tick + 1) / ticks);
+        assert.equal(sweepBuildings(start, end, 7, buildings), NO_HIT, `swept building: ${route.name} at t=${i / steps}`);
+        assert.equal(city.sweepBridge(start.x, start.y, start.z, end.x - start.x, end.y - start.y, end.z - start.z, 7),
+          NO_HIT, `swept bridge: ${route.name} at t=${i / steps}`);
+        assert.equal(sweepGround(start.y, end.y), NO_HIT);
+      }
       lastPoint = point;
       lastTangent = tangent;
     }
@@ -258,4 +270,52 @@ test("bridge probes hit the visible rails and posts but clear their edges and ga
       assert.equal(city.hitsBridge(x + 5, 31.45, railZ, radius), true);
     }
   }
+});
+
+test("one physics tick cannot tunnel through either rail or a post at afterburner speeds", () => {
+  for (const speed of [200, MAX_FLIGHT_SPEED]) {
+    const travel = speed * FLIGHT_STEP;
+    for (const { x, z } of city.bridges) {
+      const railZ = z + 12.5;
+      for (const [y, depth, radius] of [[31.82, 0.42, 0.6], [31.10, 0.19, 0.42]]) {
+        const startZ = railZ - travel / 2;
+        assert.equal(city.hitsBridge(x + 2.5, y, startZ, radius), false, `start at rail height ${y}`);
+        assert.equal(city.hitsBridge(x + 2.5, y, startZ + travel, radius), false, `end at rail height ${y}`);
+        const t = city.sweepBridge(x + 2.5, y, startZ, 0, 0, travel, radius);
+        assert.ok(Math.abs(t - (travel / 2 - depth / 2 - radius) / travel) < 1e-6);
+      }
+      const postStart = x + 5 - travel / 2;
+      const postHeight = 31.45;
+      // A smaller probe isolates the post between the two horizontal rails.
+      assert.equal(city.hitsBridge(postStart, postHeight, railZ, 0.25), false);
+      assert.equal(city.hitsBridge(postStart + travel, postHeight, railZ, 0.25), false);
+      const t = city.sweepBridge(postStart, postHeight, railZ, travel, 0, 0, 0.25);
+      assert.ok(Math.abs(t - (travel / 2 - 0.10 - 0.25) / travel) < 1e-6);
+      assert.equal(city.sweepBridge(postStart, postHeight, railZ + 0.40, travel, 0, 0, 0.25), NO_HIT);
+      assert.equal(city.sweepBridge(x + 2, 31.82, railZ + 0.82, travel, 0, 0, 0.6), NO_HIT);
+    }
+  }
+});
+
+test("a shallow sweep catches the rounded edge between clear endpoints without filling the corner", () => {
+  const { x, z } = city.bridges[0];
+  const railZ = z + 12.5;
+  const radius = 0.6;
+  const fromY = 32.62;
+  const fromZ = railZ + 0.22;
+  assert.equal(city.hitsBridge(x + 2.5, fromY, fromZ, radius), false);
+  assert.equal(city.hitsBridge(x + 2.5, fromY - 0.72, fromZ + 0.72, radius), false);
+  const t = city.sweepBridge(x + 2.5, fromY, fromZ, 0, -0.72, 0.72, radius);
+  assert.ok(t > 0 && t < 0.5);
+  assert.equal(city.sweepBridge(x + 2.5, fromY + 0.15, fromZ, 0, -0.72, 0.72, radius), NO_HIT);
+});
+
+test("building and ground sweeps return first contact and preserve overhead clearance", () => {
+  const b = buildings[0];
+  const from = new Vector3(b.x - b.w / 2 - 2, b.h, b.z);
+  const to = from.clone().add(new Vector3(3, 0, 0));
+  assert.ok(Math.abs(sweepBuildings(from, to, 0.5, [b]) - 0.5) < 1e-9);
+  assert.equal(sweepBuildings(from.setY(b.h + 0.81), to.setY(b.h + 0.81), 0.5, [b]), NO_HIT);
+  assert.ok(Math.abs(sweepGround(1.3, -0.5) - 0.5) < 1e-9);
+  assert.equal(sweepGround(0.41, 0.42), NO_HIT);
 });

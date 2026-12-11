@@ -1,5 +1,6 @@
 import { FACADE_STYLES as STYLE, generateCity, mulberry32, type Building } from "../shared/cityGen";
 import bridgeSpan from "./bridgeSpan.json";
+import { NO_HIT, sweepSphere } from "./collision";
 
 export const COURSE_GRID = { blocks: 16, blockSize: 70, roadWidth: 26 };
 const BLOCKS = 32;
@@ -350,51 +351,54 @@ export function createFlightCity() {
       return { base, top, halfW: baseW / 2, halfD: baseD / 2,
         slopeW: (topW - baseW) / (2 * (top - base)), slopeD: (topD - baseD) / (2 * (top - base)) };
     }));
-  function hitsBridge(x: number, y: number, z: number, radius: number) {
-    if (Math.abs(x - canal.x) > canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius ||
-        y > BRIDGE_PYLON_TOP + radius) return false;
-    const dxPylon = Math.abs(Math.abs(x - canal.x) - bridgeSpan.pylonX);
-    const radiusSq = radius * radius;
+  const spanShapes = spans.map(parts => parts.map(part => ({
+    ...part, base: -part.h / 2, top: part.h / 2, halfW: part.w / 2, halfD: part.d / 2,
+  })));
+  const pylonOffsets = [-bridgeSpan.pylonX, bridgeSpan.pylonX];
+  const legOffsets = [-bridgeSpan.pylonZ, bridgeSpan.pylonZ];
+  function sweepBridge(x: number, y: number, z: number, dx: number, dy: number, dz: number, radius: number, limit = 1) {
+    const minX = Math.min(x, x + dx);
+    const maxX = Math.max(x, x + dx);
+    const reach = canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius;
+    if (minX > canal.x + reach || maxX < canal.x - reach ||
+        Math.min(y, y + dy) > BRIDGE_PYLON_TOP + radius) return NO_HIT;
+    const minZ = Math.min(z, z + dz);
+    const maxZ = Math.max(z, z + dz);
+    const halfBridge = Math.max(roadWidth / 2, bridgeSpan.pylonZ + BRIDGE_PIER_HALF_DEPTH) + radius;
+    let hit = NO_HIT;
     for (let i = 0; i < bridges.length; i++) {
-      const dzBridge = Math.abs(z - bridges[i].z);
-      if (dzBridge > Math.max(roadWidth / 2, bridgeSpan.pylonZ + BRIDGE_PIER_HALF_DEPTH) + radius) continue;
-      const dzPylon = Math.abs(dzBridge - bridgeSpan.pylonZ);
-      if (dxPylon <= BRIDGE_PIER_HALF_WIDTH + radius && dzPylon <= BRIDGE_PIER_HALF_DEPTH + radius) {
-        for (const { base, top, halfW, halfD, slopeW, slopeD } of pylonSections) {
-          const low = Math.max(base, y - radius);
-          const high = Math.min(top, y + radius);
-          if (low > high) continue;
-          const xGap = dxPylon - halfW;
-          const zGap = dzPylon - halfD;
-          const rise = y - base;
-          if (xGap - (slopeW > 0 ? high - base : low - base) * slopeW > radius ||
-              zGap - (slopeD > 0 ? high - base : low - base) * slopeD > radius) continue;
-          // At the closest height, neither, one, or both tapered sides contribute to the distance.
-          for (let mask = 0; mask < 4; mask++) {
-            const sx = mask & 1 ? slopeW : 0;
-            const sz = mask & 2 ? slopeD : 0;
-            const t = Math.max(low - base, Math.min(high - base, (rise + sx * xGap + sz * zGap) / (1 + sx * sx + sz * sz)));
-            const dx = Math.max(0, xGap - t * slopeW);
-            const dz = Math.max(0, zGap - t * slopeD);
-            const dy = rise - t;
-            if (dx * dx + dy * dy + dz * dz <= radiusSq) return true;
+      const bridgeZ = bridges[i].z;
+      if (minZ > bridgeZ + halfBridge || maxZ < bridgeZ - halfBridge) continue;
+      for (const offsetX of pylonOffsets) {
+        const pylonX = canal.x + offsetX;
+        if (minX > pylonX + BRIDGE_PIER_HALF_WIDTH + radius || maxX < pylonX - BRIDGE_PIER_HALF_WIDTH - radius) continue;
+        for (const offsetZ of legOffsets) {
+          const pylonZ = bridgeZ + offsetZ;
+          if (minZ > pylonZ + BRIDGE_PIER_HALF_DEPTH + radius || maxZ < pylonZ - BRIDGE_PIER_HALF_DEPTH - radius) continue;
+          for (const shape of pylonSections) {
+            hit = Math.min(hit, sweepSphere(x - pylonX, y, z - pylonZ, dx, dy, dz, radius, shape, Math.min(hit, limit)));
           }
         }
       }
-      for (const part of spans[i]) {
-        const dz = Math.max(0, Math.abs(z - part.z) - part.d / 2);
-        if (dz > radius) continue;
-        const dx = x - part.x;
-        const dy = y - part.y;
-        const localX = Math.max(0, Math.abs(dx * part.cos + dy * part.sin) - part.w / 2);
-        const localY = Math.max(0, Math.abs(dy * part.cos - dx * part.sin) - part.h / 2);
-        if (localX * localX + localY * localY + dz * dz <= radiusSq) return true;
+      for (const part of spanShapes[i]) {
+        if (minZ > part.z + part.halfD + radius || maxZ < part.z - part.halfD - radius) continue;
+        const px = x - part.x;
+        const py = y - part.y;
+        hit = Math.min(hit, sweepSphere(
+          px * part.cos + py * part.sin, py * part.cos - px * part.sin, z - part.z,
+          dx * part.cos + dy * part.sin, dy * part.cos - dx * part.sin, dz,
+          radius, part, Math.min(hit, limit),
+        ));
       }
     }
-    return false;
+    return hit;
   }
 
-  return { half: HALF, chunkSize: CHUNK, blockSize, roadWidth, chunks, bridges, bridgeParts: spans.flat(), canal, nearbyBuildings, hitsBridge };
+  function hitsBridge(x: number, y: number, z: number, radius: number) {
+    return sweepBridge(x, y, z, 0, 0, 0, radius, 0) !== NO_HIT;
+  }
+
+  return { half: HALF, chunkSize: CHUNK, blockSize, roadWidth, chunks, bridges, bridgeParts: spans.flat(), canal, nearbyBuildings, hitsBridge, sweepBridge };
 }
 
 export type FlightCityData = ReturnType<typeof createFlightCity>;
