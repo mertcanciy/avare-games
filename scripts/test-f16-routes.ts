@@ -217,5 +217,7 @@ test("bridge girders and lamp posts collide without blocking the underpass", () 
     assert.equal(city.hitsBridge(x, 27, z, 0), false);
     assert.equal(city.hitsBridge(x, 34, z + 12.5, 0), true);
     assert.equal(city.hitsBridge(x, 34, z, 0), false);
+    assert.equal(city.hitsBridge(x + 0.6, 34, z + 12.5, 0), false);
+    assert.equal(city.hitsBridge(x + 0.6, 35.4, z + 12.5, 0), true);
   }
 });

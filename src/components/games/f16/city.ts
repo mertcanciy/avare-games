@@ -131,10 +131,16 @@ function bridgeParts(bridge: CityTile) {
       ...[5.8, 10.9].map(offset => ({
         x, y: 27.13, z: z + side * offset, w, h: 1.74, d: 0.92, roll: 0, color: "#4e6368", span: true,
       })),
-      ...Array.from({ length: 11 }, (_, i) => ({
-        x: x + (i - 5) * 15 + 0.3, y: (top + BRIDGE_LAMP_TOP) / 2, z: z + side * 12.5,
-        w: 0.87, h: BRIDGE_LAMP_TOP - top, d: 0.52, roll: 0, color: "#4e6368", span: true,
-      })),
+      ...Array.from({ length: 11 }, (_, i) => {
+        const postX = x + (i - 5) * 15;
+        const postZ = z + side * 12.5;
+        return [
+          { x: postX, y: (top + BRIDGE_LAMP_TOP) / 2, z: postZ,
+            w: 0.26, h: BRIDGE_LAMP_TOP - top, d: 0.39, roll: 0, color: "#4e6368", span: true },
+          { x: postX + 0.36, y: 35.4, z: postZ,
+            w: 0.72, h: 0.20, d: 0.52, roll: 0, color: "#4e6368", span: true },
+        ];
+      }).flat(),
     ]),
   ].map(part => ({ ...part, cos: Math.cos(part.roll), sin: Math.sin(part.roll) }));
 }
