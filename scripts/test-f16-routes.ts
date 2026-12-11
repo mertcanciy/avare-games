@@ -52,6 +52,32 @@ test("only a clean finish within the medal targets awards a medal", () => {
 });
 
 const buildings = city.chunks.flatMap((chunk) => chunk.buildings);
+test("outer districts have collision-backed inset crowns without raising the skyline", () => {
+  const crowns = buildings.filter((b) => b.x < -768 && b.top && b.y0 > 0);
+  assert.ok(crowns.length > 100);
+  for (const crown of crowns) {
+    const base = buildings.find((b) => b.x === crown.x && b.h === crown.y0 && b.seed === crown.seed);
+    assert.ok(base && base.w > crown.w && Math.abs(base.z - crown.z) + crown.d / 2 < base.d / 2);
+    const nearby: typeof buildings = [];
+    city.nearbyBuildings(crown.x, crown.h, crown.z, nearby);
+    assert.ok(nearby.includes(crown));
+  }
+  assert.equal(Math.max(...buildings.map((b) => b.h)), 226);
+});
+
+test("roof and skyline details share the indexed volumes used for turn-back clearance", () => {
+  const beacons = buildings.filter((b) => b.beacon && b.y0 > 45);
+  const ridges = buildings.filter((b) => b.solid && b.roof === "clay" && b.y0 > 1);
+  assert.ok(beacons.length > 20 && ridges.length > 100);
+  for (const b of [...beacons, ...ridges]) {
+    const nearby: typeof buildings = [];
+    city.nearbyBuildings(b.x, b.h, b.z, nearby);
+    assert.ok(nearby.includes(b));
+  }
+  assert.equal(getReturnAltitude(city), Math.max(...buildings.map((b) => b.h)) + 12);
+  assert.equal(getReturnAltitude(city), 238);
+});
+
 function checkClear(p: Vector3, radius: number, name: string) {
   const label = `${name} at ${p.toArray().map((axis) => axis.toFixed(1)).join(", ")}`;
   assert.ok(p.y > radius && Math.abs(p.x) <= city.half && Math.abs(p.z) <= city.half, label);
