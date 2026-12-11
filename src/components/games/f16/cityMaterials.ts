@@ -363,30 +363,98 @@ export function flightPaving() {
   return material;
 }
 
+function waterSlopeTexture() {
+  const size = 128;
+  const rand = mulberry32(931);
+  const layers = [9, 19, 41].map((cells, band) => ({
+    cells, weight: [1, 0.39, 0.13][band], values: Float32Array.from({ length: cells * cells }, rand),
+  }));
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const heights = Float32Array.from({ length: size * size }, (_, i) => {
+    const x = i % size;
+    const y = Math.floor(i / size);
+    return layers.reduce((sum, { cells, weight, values }) => {
+      const u = x * cells / size, v = y * cells / size;
+      const a = Math.floor(u), b = Math.floor(v);
+      const c = (a + 1) % cells, d = (b + 1) % cells;
+      const low = THREE.MathUtils.lerp(values[b * cells + a], values[b * cells + c], smooth(u - a));
+      const high = THREE.MathUtils.lerp(values[d * cells + a], values[d * cells + c], smooth(u - a));
+      return sum + weight * THREE.MathUtils.lerp(low, high, smooth(v - b));
+    }, 0);
+  });
+  const data = new Uint8Array(size * size * 4);
+  const height = (x: number, y: number) => heights[(y + size) % size * size + (x + size) % size];
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4;
+    data[i] = 128 + Math.round(120 * THREE.MathUtils.clamp((height(x + 1, y) - height(x - 1, y)) * 4, -1, 1));
+    data[i + 1] = 128 + Math.round(120 * THREE.MathUtils.clamp((height(x, y + 1) - height(x, y - 1)) * 4, -1, 1));
+    data[i + 3] = 255;
+  }
+  const texture = new THREE.DataTexture(data, size, size);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function flightWater(night: number, canal: { x: number; width: number }) {
-  const material = new THREE.MeshStandardMaterial({ color: "#426a6f", roughness: 0.37, metalness: 0.18 });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.26 });
+  const time = { value: 0 };
+  const slopeTexture = waterSlopeTexture();
+  const deep = new THREE.Color("#205866").lerp(new THREE.Color("#172738"), night);
+  const shallows = new THREE.Color("#517975").lerp(new THREE.Color("#344753"), night);
+  const horizon = new THREE.Color("#c6c7b2").lerp(new THREE.Color("#697089"), night);
+  const sky = new THREE.Color("#6e9bc4").lerp(new THREE.Color("#192b4c"), night);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.canalLight = { value: 1 - night * 0.72 };
-    shader.uniforms.canalSection = { value: new THREE.Vector2(canal.x, 2 / canal.width) };
+    shader.uniforms.canalTime = time;
+    shader.uniforms.canalSlope = { value: slopeTexture };
+    shader.uniforms.canalSection = { value: new THREE.Vector2(canal.x, canal.width / 2) };
+    shader.uniforms.canalDeep = { value: deep };
+    shader.uniforms.canalShallows = { value: shallows };
+    shader.uniforms.canalHorizon = { value: horizon };
+    shader.uniforms.canalSky = { value: sky };
     shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
       varying vec3 canalPos;
     `).replace("#include <begin_vertex>", `#include <begin_vertex>
       canalPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
-      uniform float canalLight;
+      uniform float canalTime;
+      uniform sampler2D canalSlope;
       uniform vec2 canalSection;
+      uniform vec3 canalDeep, canalShallows, canalHorizon, canalSky;
       varying vec3 canalPos;
     `).replace("#include <color_fragment>", `#include <color_fragment>
-      float depth = 1.0 - abs(canalPos.x - canalSection.x) * canalSection.y;
-      float ripple = sin(canalPos.z * 0.83 + sin(canalPos.x * 0.14)) * sin(canalPos.x * 0.25 + canalPos.z * 0.28);
-      ripple *= 1.0 - smoothstep(0.3, 2.0, fwidth(canalPos.z));
-      float viewHeight = abs(normalize(cameraPosition - canalPos).y);
-      diffuseColor.rgb *= mix(vec3(0.67, 0.93, 0.93), vec3(1.08, 1.18, 1.04), smoothstep(0.0, 0.14, depth));
-      diffuseColor.rgb *= 1.0 + ripple * 0.12;
-      diffuseColor.rgb += vec3(0.14, 0.23, 0.28) * pow(1.0 - viewHeight, 4.0) * canalLight;
+      vec2 p = vec2(canalPos.x - canalSection.x, canalPos.z);
+      float bank = canalSection.y - abs(p.x);
+      mat2 turn = mat2(0.60, 0.80, -0.80, 0.60);
+      vec2 current = (texture2D(canalSlope, p * 0.016 + canalTime * vec2(0.005, -0.017)).rg * 255.0 - 128.0) / 127.0;
+      vec2 chop = (texture2D(canalSlope, turn * p * 0.044 + canalTime * vec2(-0.026, 0.013)).rg * 255.0 - 128.0) / 127.0;
+      vec2 gust = (texture2D(canalSlope, p.yx * 0.085 + canalTime * vec2(0.011, 0.024)).rg * 255.0 - 128.0) / 127.0;
+      vec3 eyeOffset = cameraPosition - canalPos;
+      float fade = 1.0 - smoothstep(140.0, 830.0, length(eyeOffset));
+      vec2 broadSlope = current * 0.13 + (chop * turn) * (0.10 * fade);
+      vec2 slope = broadSlope + gust.yx * (0.047 * fade * fade);
+      vec3 waterNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+      vec3 reflectionNormal = normalize(vec3(-broadSlope.x, 1.0, -broadSlope.y));
+      vec3 toEye = normalize(eyeOffset);
+      float fresnel = pow(1.0 - clamp(dot(waterNormal, toEye), 0.0, 1.0), 5.0);
+      float skyHeight = max(0.0, reflect(-toEye, reflectionNormal).y);
+      vec3 reflectedSky = mix(canalHorizon, canalSky, smoothstep(0.0, 0.58, skyHeight));
+      float edgeWave = bank + 0.34 * current.x + 0.12 * chop.y;
+      float foam = (1.0 - smoothstep(0.14, 1.10, abs(edgeWave)))
+        * smoothstep(-0.18, 0.49, current.y + 0.28 * chop.x) * 0.21;
+      diffuseColor.rgb = mix(canalShallows, canalDeep, smoothstep(0.0, 14.0, bank));
+      diffuseColor.rgb *= 1.0 + current.y * chop.x * 0.12;
+      diffuseColor.rgb = mix(diffuseColor.rgb, reflectedSky, 0.06 + 0.66 * fresnel + foam);
+    `).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+      roughnessFactor += (1.0 - fade) * 0.16;
+    `).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      normal = normalize(mat3(viewMatrix) * waterNormal);
     `);
   };
   material.customProgramCacheKey = () => "flight-city-water";
-  return material;
+  return { material, time, slopeTexture };
 }

@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { CatmullRomCurve3, Vector3 } from "three";
 import { createFlightCity } from "../src/components/games/f16/city";
+import bridgeSpan from "../src/components/games/f16/bridgeSpan.json";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "../src/components/games/f16/edgeReturn";
 import { advanceRoute, advanceRouteFlight, FLIGHT_ROUTES, newRouteFlight, newRouteRun, routeMedal, toggleRoute, type Gate } from "../src/components/games/f16/routes";
 
@@ -100,7 +101,7 @@ test("only a clean finish within the medal targets awards a medal", () => {
 });
 
 const buildings = city.chunks.flatMap((chunk) => chunk.buildings);
-test("outer districts have collision-backed inset crowns without raising the skyline", () => {
+test("outer residential districts have collision-backed inset crowns", () => {
   const crowns = buildings.filter((b) => b.x < -768 && b.top && b.y0 > 0);
   assert.ok(crowns.length > 100);
   for (const crown of crowns) {
@@ -110,7 +111,6 @@ test("outer districts have collision-backed inset crowns without raising the sky
     city.nearbyBuildings(crown.x, crown.h, crown.z, nearby);
     assert.ok(nearby.includes(crown));
   }
-  assert.equal(Math.max(...buildings.map((b) => b.h)), 226);
 });
 
 test("roof and skyline details share the indexed volumes used for turn-back clearance", () => {
@@ -123,7 +123,7 @@ test("roof and skyline details share the indexed volumes used for turn-back clea
     assert.ok(nearby.includes(b));
   }
   assert.equal(getReturnAltitude(city), Math.max(...buildings.map((b) => b.h)) + 12);
-  assert.equal(getReturnAltitude(city), 238);
+  assert.equal(getReturnAltitude(city), 257);
 });
 
 function checkClear(p: Vector3, radius: number, name: string) {
@@ -137,6 +137,21 @@ function checkClear(p: Vector3, radius: number, name: string) {
     assert.ok(dx * dx + dy * dy + dz * dz > radius * radius, `building collision: ${label}`);
   }
 }
+
+test("waterfront tower tiers are indexed and leave a flight corridor between the tall blocks", () => {
+  const summits = buildings.filter(b => b.top && b.h >= 206);
+  assert.deepEqual(summits.map(b => b.h).sort((a, b) => a - b), [206, 218, 224, 229, 237, 245]);
+  for (const b of summits) {
+    const nearby: typeof buildings = [];
+    city.nearbyBuildings(b.x, b.h - 1, b.z, nearby);
+    assert.ok(nearby.includes(b));
+  }
+  for (const height of [30, 120, 200]) {
+    for (let z = 120; z <= 552; z += 4) {
+      checkClear(new Vector3(1152, height, z), 9, "waterfront tower avenue");
+    }
+  }
+});
 
 for (const route of FLIGHT_ROUTES) {
   test(`${route.name}: visible rings and sampled flight line clear the city and bridges`, () => {
@@ -194,4 +209,37 @@ test("the canal gates fly below three solid bridge decks", () => {
   const under = canal.gates.filter((gate) => city.bridges.some((bridge) =>
     gate.x === bridge.x && gate.z === bridge.z && city.hitsBridge(gate.x, gate.y + 16, gate.z, 0)));
   assert.equal(under.length, 3);
+});
+
+test("bridge girders, lamps and pylons collide without blocking the underpass or crossing decorative stays", () => {
+  for (const { x, z } of city.bridges) {
+    assert.equal(city.hitsBridge(x, 13, z, 9), false);
+    assert.equal(city.hitsBridge(x, 27, z + 10.9, 0), true);
+    assert.equal(city.hitsBridge(x, 27, z, 0), false);
+    assert.equal(city.hitsBridge(x, 34, z + 12.5, 0), true);
+    assert.equal(city.hitsBridge(x, 34, z, 0), false);
+    assert.equal(city.hitsBridge(x + 0.6, 34, z + 12.5, 0), false);
+    assert.equal(city.hitsBridge(x + 0.6, 35.4, z + 12.5, 0), true);
+    for (const side of [-1, 1]) {
+      assert.equal(city.hitsBridge(x + side * bridgeSpan.pylonX, 56, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(x + side * (bridgeSpan.pylonX + 1.5), 67, z + bridgeSpan.pylonZ, 0), false);
+      assert.equal(city.hitsBridge(x + side * (bridgeSpan.pylonX + 3.4), 27.5, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(x + side * bridgeSpan.pylonX, bridgeSpan.crossY, z, 0), true);
+      const [height, anchor] = bridgeSpan.stays[0];
+      const spanX = x + side * (bridgeSpan.pylonX + anchor) / 2;
+      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z + bridgeSpan.pylonZ, 0.8), false);
+      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z, 0), false);
+    }
+  }
+});
+
+test("bridge probes can clear pylon tips and crossbeam corners diagonally", () => {
+  const { pylonX, pylonZ, legLevels, crossY, crossHeight, crossWidth } = bridgeSpan;
+  const [top, topWidth] = legLevels[legLevels.length - 1];
+  for (const { x, z } of city.bridges) {
+    assert.equal(city.hitsBridge(x + pylonX + topWidth / 2 + 0.75, top + 0.75, z + pylonZ, 1), false);
+    assert.equal(city.hitsBridge(x + pylonX + topWidth / 2 + 0.6, top + 0.6, z + pylonZ, 1), true);
+    assert.equal(city.hitsBridge(x + pylonX + crossWidth / 2 + 0.75, crossY + crossHeight / 2 + 0.75, z, 1), false);
+    assert.equal(city.hitsBridge(x + pylonX + crossWidth / 2 + 0.6, crossY + crossHeight / 2 + 0.6, z, 1), true);
+  }
 });

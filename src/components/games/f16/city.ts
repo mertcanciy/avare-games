@@ -1,4 +1,5 @@
 import { FACADE_STYLES as STYLE, generateCity, mulberry32, type Building } from "../shared/cityGen";
+import bridgeSpan from "./bridgeSpan.json";
 
 export const COURSE_GRID = { blocks: 16, blockSize: 70, roadWidth: 26 };
 const BLOCKS = 32;
@@ -10,6 +11,13 @@ const CHUNK = CELL * 4;
 const CHUNKS = BLOCKS / 4;
 const CANAL_FIRST = 25;
 const CANAL_LAST = 26;
+const WATERFRONT_TOWERS = [
+  { column: 27, row: 17, side: 1, height: 218 },
+  { column: 28, row: 17, side: -1, height: 237 },
+  { column: 27, row: 19, side: 1, height: 229 },
+  { column: 27, row: 21, side: 1, height: 206 },
+  { column: 28, row: 21, side: -1, height: 224 },
+] as const;
 const block = (i: number) => -HALF + roadWidth + blockSize / 2 + i * CELL;
 const road = (i: number) => block(i) - CELL / 2;
 const isBridge = (roadIndex: number) => roadIndex % 4 === 2;
@@ -108,18 +116,36 @@ function serviceYard(b: CityVolume, parts: CityVolume[]) {
 const BRIDGE_CLEARANCE = 28;
 const BRIDGE_THICKNESS = 2.6;
 const BRIDGE_APPROACH = 77;
+const BRIDGE_LAMP_TOP = 35.6;
+const BRIDGE_PYLON_TOP = bridgeSpan.legLevels[bridgeSpan.legLevels.length - 1][0];
+const BRIDGE_PIER_HALF_WIDTH = Math.max(...bridgeSpan.pierLevels.map(level => level[1])) / 2;
+const BRIDGE_PIER_HALF_DEPTH = Math.max(...bridgeSpan.pierLevels.map(level => level[2])) / 2;
 
 function bridgeParts(bridge: CityTile) {
   const { x, z, w, d } = bridge;
   const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
   const slope = Math.atan2(top, BRIDGE_APPROACH);
+  const { pylonX, pylonZ, crossY, crossHeight, crossWidth } = bridgeSpan;
   return [
-    { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85" },
+    { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85", span: true },
     ...[-1, 1].flatMap((side) => [
-      { x: x + side * (w / 2 - 7), y: BRIDGE_CLEARANCE / 2, z, w: 5, h: BRIDGE_CLEARANCE, d: d - 3, roll: 0, color: "#8f8a80" },
       { x: x + side * (w / 2 + BRIDGE_APPROACH / 2), y: top / 2 - BRIDGE_THICKNESS / 2, z,
-        w: Math.hypot(BRIDGE_APPROACH, top), h: BRIDGE_THICKNESS, d, roll: -side * slope, color: "#777d85" },
-      { x, y: top + 0.65, z: z + side * (d / 2 - 0.5), w, h: 1.3, d: 0.8, roll: 0, color: "#acb5bf" },
+        w: Math.hypot(BRIDGE_APPROACH, top), h: BRIDGE_THICKNESS, d, roll: -side * slope, color: "#777d85", span: false },
+      { x, y: top + 0.65, z: z + side * (d / 2 - 0.5), w, h: 1.3, d: 0.8, roll: 0, color: "#acb5bf", span: true },
+      ...[5.8, 10.9].map(offset => ({
+        x, y: 27.13, z: z + side * offset, w, h: 1.74, d: 0.92, roll: 0, color: "#4e6368", span: true,
+      })),
+      ...Array.from({ length: 11 }, (_, i) => {
+        const postX = x + (i - 5) * 15;
+        const postZ = z + side * 12.5;
+        return [
+          { x: postX, y: (top + BRIDGE_LAMP_TOP) / 2, z: postZ,
+            w: 0.26, h: BRIDGE_LAMP_TOP - top, d: 0.39, roll: 0, color: "#4e6368", span: true },
+          { x: postX + 0.36, y: 35.4, z: postZ,
+            w: 0.72, h: 0.20, d: 0.52, roll: 0, color: "#4e6368", span: true },
+        ];
+      }).flat(),
+      { x: x + side * pylonX, y: crossY, z, w: crossWidth, h: crossHeight, d: 2 * pylonZ, roll: 0, color: "#4e6368", span: true },
     ]),
   ].map(part => ({ ...part, cos: Math.cos(part.roll), sin: Math.sin(part.roll) }));
 }
@@ -171,10 +197,10 @@ export function createFlightCity() {
       } else if (ix === 28 && iz === 19) {
         // Stepped waterfront landmark; each visible tier also participates in collisions.
         add(x, z, 56, 54, 15, STYLE.stone).top = false;
-        add(x, z, 36, 32, 126, STYLE.glass, 15).top = false;
-        add(x, z, 24, 22, 183, STYLE.glass, 126).top = false;
-        add(x, z, 12, 13, 204, STYLE.panel, 183).top = false;
-        add(x, z, 2.5, 2.5, 226, STYLE.stone, 204, true);
+        add(x, z, 36, 32, 151, STYLE.glass, 15).top = false;
+        add(x, z, 24, 22, 204, STYLE.glass, 151).top = false;
+        add(x, z, 12, 13, 223, STYLE.panel, 204).top = false;
+        add(x, z, 2.5, 2.5, 245, STYLE.stone, 223, true).beacon = true;
       } else if (towers > 0) {
         for (const side of [-1, 1]) {
           const h = 41 + towers * 85 + rand() * 25;
@@ -183,9 +209,10 @@ export function createFlightCity() {
           add(bx, z, 27, 43, 9, STYLE.stone).top = false;
           const tower = add(bx, z, 23, 35, h, style, 9);
           const crown = add(bx, z, 15, 24, h + 8 + rand() * 18, style, h);
+          const tall = WATERFRONT_TOWERS.find(t => t.column === ix && t.row === iz && t.side === side);
           if (crown.h > 61) {
             buildings.length -= 2;
-            shapeTower({ ...tower, h: crown.h }, buildings);
+            shapeTower({ ...tower, h: tall?.height ?? crown.h }, buildings);
           } else {
             tower.top = false;
             setback(crown, 4, 0.56, 0.65, STYLE.panel, -2);
@@ -310,17 +337,51 @@ export function createFlightCity() {
   }
 
   const spans = bridges.map(bridgeParts);
+  const pylonSections = [bridgeSpan.pierLevels, bridgeSpan.legLevels].flatMap(levels =>
+    levels.slice(1).map(([top, topW, topD], i) => {
+      const [base, baseW, baseD] = levels[i];
+      return { base, top, halfW: baseW / 2, halfD: baseD / 2,
+        slopeW: (topW - baseW) / (2 * (top - base)), slopeD: (topD - baseD) / (2 * (top - base)) };
+    }));
   function hitsBridge(x: number, y: number, z: number, radius: number) {
     if (Math.abs(x - canal.x) > canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius ||
-        y > BRIDGE_CLEARANCE + BRIDGE_THICKNESS + 1.3 + radius) return false;
+        y > BRIDGE_PYLON_TOP + radius) return false;
+    const dxPylon = Math.abs(Math.abs(x - canal.x) - bridgeSpan.pylonX);
+    const radiusSq = radius * radius;
     for (let i = 0; i < bridges.length; i++) {
-      if (Math.abs(z - bridges[i].z) > roadWidth / 2 + radius) continue;
+      const dzBridge = Math.abs(z - bridges[i].z);
+      if (dzBridge > Math.max(roadWidth / 2, bridgeSpan.pylonZ + BRIDGE_PIER_HALF_DEPTH) + radius) continue;
+      const dzPylon = Math.abs(dzBridge - bridgeSpan.pylonZ);
+      if (dxPylon <= BRIDGE_PIER_HALF_WIDTH + radius && dzPylon <= BRIDGE_PIER_HALF_DEPTH + radius) {
+        for (const { base, top, halfW, halfD, slopeW, slopeD } of pylonSections) {
+          const low = Math.max(base, y - radius);
+          const high = Math.min(top, y + radius);
+          if (low > high) continue;
+          const xGap = dxPylon - halfW;
+          const zGap = dzPylon - halfD;
+          const rise = y - base;
+          if (xGap - (slopeW > 0 ? high - base : low - base) * slopeW > radius ||
+              zGap - (slopeD > 0 ? high - base : low - base) * slopeD > radius) continue;
+          // At the closest height, neither, one, or both tapered sides contribute to the distance.
+          for (let mask = 0; mask < 4; mask++) {
+            const sx = mask & 1 ? slopeW : 0;
+            const sz = mask & 2 ? slopeD : 0;
+            const t = Math.max(low - base, Math.min(high - base, (rise + sx * xGap + sz * zGap) / (1 + sx * sx + sz * sz)));
+            const dx = Math.max(0, xGap - t * slopeW);
+            const dz = Math.max(0, zGap - t * slopeD);
+            const dy = rise - t;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq) return true;
+          }
+        }
+      }
       for (const part of spans[i]) {
-        if (Math.abs(z - part.z) > part.d / 2 + radius) continue;
+        const dz = Math.max(0, Math.abs(z - part.z) - part.d / 2);
+        if (dz > radius) continue;
         const dx = x - part.x;
         const dy = y - part.y;
-        if (Math.abs(dx * part.cos + dy * part.sin) <= part.w / 2 + radius &&
-            Math.abs(dy * part.cos - dx * part.sin) <= part.h / 2 + radius) return true;
+        const localX = Math.max(0, Math.abs(dx * part.cos + dy * part.sin) - part.w / 2);
+        const localY = Math.max(0, Math.abs(dy * part.cos - dx * part.sin) - part.h / 2);
+        if (localX * localX + localY * localY + dz * dz <= radiusSq) return true;
       }
     }
     return false;
