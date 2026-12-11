@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { ChevronUp, Medal as MedalIcon } from "lucide-react";
-import { aabbCollide, type Building } from "./shared/cityGen";
+import type { Building } from "./shared/cityGen";
 import { WorldAtmosphere, WorldEffects, CANVAS_GL, CANVAS_RESIZE, PRESETS, useCanvasDpr, useSceneFrameloop } from "./shared/World";
 import { useKeys, makeEdge } from "./shared/useKeys";
 import { usePointerLook } from "./shared/usePointerLook";
@@ -18,6 +18,7 @@ import Cockpit, { EYE, makeHudData } from "./f16/Cockpit";
 import Explosion, { type ExplosionHandle } from "./f16/Explosion";
 import FlightCity from "./f16/FlightCity";
 import { createFlightCity } from "./f16/city";
+import { FLIGHT_STEP as SUB, MAX_FLIGHT_SPEED, NO_HIT, sweepBuildings, sweepGround } from "./f16/collision";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_BUFFER, RETURN_CLIMB_PITCH, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "./f16/edgeReturn";
 import { Ribbon } from "./f16/Ribbon";
 import RouteGates from "./f16/RouteGates";
@@ -28,7 +29,6 @@ import { trackScore } from "@/lib/sessionScore";
 
 const ACCENT = getGame("f16")!.accent;
 const PRESET = "golden" as const;
-const SUB = 1 / 120;
 const CRASH_RESET = 3.2;
 const FREE_FLIGHT_SPAWN = new THREE.Vector3(-960, 85, 0);
 const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
@@ -61,6 +61,8 @@ const _aimAxis = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _camM = new THREE.Matrix4();
 const _beforeMove = new THREE.Vector3();
+const _beforeTurn = new THREE.Quaternion();
+const _probeStart = new THREE.Vector3();
 
 function clearChaseView(jet: THREE.Vector3, camera: THREE.Vector3, buildings: Building[]) {
   const ray = _cameraRay;
@@ -970,6 +972,7 @@ function F16Scene({
       stt.stall = stt.speed < 38;
       if (stt.stall) pitchUp -= (1 - stt.speed / 38) * 1.3;
 
+      _beforeTurn.copy(stt.q);
       _eul.set(-pitchUp * h, -yawRight * h, rollRight * h, "XYZ");
       _dq.setFromEuler(_eul);
       stt.q.multiply(_dq).normalize();
@@ -983,7 +986,7 @@ function F16Scene({
       _fwd.set(0, 0, 1).applyQuaternion(stt.q);
       stt.speed -= 9.8 * _fwd.y * 0.6 * h;
       stt.speed -= Math.abs(pitchUp) * stt.speed * 0.035 * h;
-      stt.speed = THREE.MathUtils.clamp(stt.speed, 15, 230);
+      stt.speed = THREE.MathUtils.clamp(stt.speed, 15, MAX_FLIGHT_SPEED);
 
       _beforeMove.copy(stt.pos);
       stt.pos.addScaledVector(_fwd, stt.speed * h);
@@ -997,17 +1000,24 @@ function F16Scene({
       }
 
       // ---- collisions: probes on the airframe vs building volumes / ground ----
+      let impact = NO_HIT;
       for (const pr of plane.collision) {
+        _probeStart.set(pr[0], pr[1], pr[2]).applyQuaternion(_beforeTurn).add(_beforeMove);
         _p.set(pr[0], pr[1], pr[2]).applyQuaternion(stt.q).add(stt.pos);
-        if (_p.y < 0.4) {
-          stt.pos.y = Math.max(stt.pos.y, 1);
-          crash();
-          return;
-        }
-        if (city.hitsBridge(_p.x, _p.y, _p.z, pr[3]) || aabbCollide(_p.x, _p.z, pr[3], cand, _p.y - 0.8)) {
-          crash();
-          return;
-        }
+        impact = Math.min(impact, sweepGround(_probeStart.y, _p.y));
+        impact = Math.min(impact, sweepBuildings(_probeStart, _p, pr[3], cand, Math.min(1, impact)));
+        impact = Math.min(impact, city.sweepBridge(
+          _probeStart.x, _probeStart.y, _probeStart.z,
+          _p.x - _probeStart.x, _p.y - _probeStart.y, _p.z - _probeStart.z,
+          pr[3], Math.min(1, impact),
+        ));
+        if (impact === 0) break;
+      }
+      if (impact !== NO_HIT) {
+        stt.pos.lerp(_beforeMove, 1 - impact);
+        stt.q.slerp(_beforeTurn, 1 - impact);
+        crash();
+        return;
       }
 
       // low pass bonus
