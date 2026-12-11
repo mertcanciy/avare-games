@@ -61,8 +61,8 @@ export const GAMES: GameInfo[] = [
     title: "F-16",
     subtitle: "Gün batımında çatıların üstünden alçak uçuş",
     description:
-      "Binaların arasından ve kanal köprülerinin altından süzül. Süreli rotalarda altın, gümüş ve bronz madalya hedeflerini yakala.",
-    goal: "Halkalardan sırayla geç, kombo çarpanını büyüt. Madalya için tüm halkaları süre dolmadan geç.",
+      "Şehri özgürce keşfet; binaların arasından ve kanal köprülerinin altından süzül.",
+    goal: "İstersen sarı başlangıç halkasından geçerek süreli bir rotaya katıl. Halkaları sırayla geç, kombonu büyüt ve madalya kazan.",
     controls: [
       { keys: ["Fare"], label: "nişan al, uçak oraya döner (önce ekrana tıkla)" },
       { keys: ["↑", "↓", "←", "→"], label: "doğrudan kumanda" },
@@ -71,6 +71,7 @@ export const GAMES: GameInfo[] = [
       { keys: ["Shift"], label: "afterburner" },
       { keys: ["Space"], label: "tonoz" },
       { keys: ["C"], label: "kokpit (fareyle aynı şekilde uçulur)" },
+      { keys: ["F"], label: "en yakın rotayı işaretle / seçili rotayı iptal et" },
     ],
     accent: "#0284c7",
     tint: "#e0f2fe",

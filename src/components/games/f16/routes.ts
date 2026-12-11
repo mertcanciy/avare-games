@@ -15,7 +15,6 @@ const courses = [
   {
     id: "canyon",
     name: "Şehir Kanyonu",
-    description: "Binaların arasında alçak irtifa",
     targets: [12, 17, 24],
     start: [road(11), 23, -1100],
     gates: [
@@ -27,7 +26,6 @@ const courses = [
   {
     id: "canal",
     name: "Kanal Geçişi",
-    description: "Köprülerin altından şehrin içine",
     targets: [14, 20, 29],
     start: [CANAL_X, 13, -1485],
     gates: [
@@ -41,7 +39,6 @@ const courses = [
   {
     id: "waterfront",
     name: "Sahil Turu",
-    description: "Sahil kulelerinden sanayi çatılarına",
     targets: [14, 20, 29],
     start: [road(29), 26, 1170],
     gates: [
@@ -54,14 +51,10 @@ const courses = [
 ] as const satisfies ReadonlyArray<{
   id: string;
   name: string;
-  description: string;
   targets: readonly [gold: number, silver: number, bronze: number];
   start: Waypoint;
   gates: ReadonlyArray<Waypoint>;
 }>;
-
-export type RouteId = (typeof courses)[number]["id"];
-export const DEFAULT_ROUTE: RouteId = "canyon";
 
 export const FLIGHT_ROUTES = courses.map(({ start, gates, ...info }) => {
   const spawn = new Vector3(...start);
@@ -82,10 +75,6 @@ export const FLIGHT_ROUTES = courses.map(({ start, gates, ...info }) => {
 });
 
 export type FlightRoute = (typeof FLIGHT_ROUTES)[number];
-
-export function getFlightRoute(id: RouteId): FlightRoute {
-  return FLIGHT_ROUTES.find((route) => route.id === id) ?? FLIGHT_ROUTES[0];
-}
 
 export type RouteRun = ReturnType<typeof newRouteRun>;
 
@@ -136,4 +125,67 @@ export function advanceRoute(route: FlightRoute, run: RouteRun, from: Position, 
   run.combo = Math.min(MAX_COMBO, run.combo + 1);
   run.bestCombo = Math.max(run.bestCombo, run.combo);
   return POINTS_PER_GATE * run.combo;
+}
+
+export type RouteActivity = { route: FlightRoute; run: RouteRun | null };
+export type RouteResult = {
+  route: FlightRoute;
+  run: RouteRun | null;
+  kind: "finish" | "cancel" | "crash";
+};
+
+export function newRouteFlight() {
+  return { active: null as RouteActivity | null, result: null as RouteResult | null, toastTime: 0 };
+}
+
+export type RouteFlight = ReturnType<typeof newRouteFlight>;
+
+export function endRoute(flight: RouteFlight, kind: RouteResult["kind"]) {
+  if (!flight.active) return;
+  flight.result = { ...flight.active, kind };
+  flight.toastTime = 4;
+  flight.active = null;
+}
+
+export function toggleRoute(flight: RouteFlight, pos: Position) {
+  if (flight.active) {
+    endRoute(flight, "cancel");
+    return;
+  }
+  let route = FLIGHT_ROUTES[0];
+  let closest = Infinity;
+  for (const candidate of FLIGHT_ROUTES) {
+    const gate = candidate.gates[0];
+    const distance = (pos.x - gate.x) ** 2 + (pos.y - gate.y) ** 2 + (pos.z - gate.z) ** 2;
+    if (distance < closest) {
+      closest = distance;
+      route = candidate;
+    }
+  }
+  flight.active = { route, run: null };
+  flight.result = null;
+}
+
+export function advanceRouteFlight(flight: RouteFlight, from: Position, to: Position, seconds: number) {
+  const active = flight.active;
+  if (!active?.run) {
+    for (const route of FLIGHT_ROUTES) {
+      if (active && active.route !== route) continue;
+      const gate = route.gates[0];
+      const entry = crossing(gate, from, to);
+      if (entry <= 0) continue;
+      const run = newRouteRun();
+      const points = advanceRoute(route, run, from, to, seconds * (1 - entry));
+      flight.active = { route, run };
+      flight.result = null;
+      return { gate, points, combo: run.combo, skipped: false };
+    }
+    return null;
+  }
+  const { route, run } = active;
+  const previous = run.next;
+  const points = advanceRoute(route, run, from, to, seconds);
+  if (run.finished) endRoute(flight, "finish");
+  if (run.next === previous) return null;
+  return { gate: route.gates[run.next - 1], points, combo: run.combo, skipped: run.next > previous + 1 };
 }
