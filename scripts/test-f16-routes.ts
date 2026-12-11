@@ -211,7 +211,7 @@ test("the canal gates fly below three solid bridge decks", () => {
   assert.equal(under.length, 3);
 });
 
-test("bridge girders, lamps, pylons and stays collide without blocking the underpass", () => {
+test("bridge girders, lamps and pylons collide without blocking the underpass or crossing decorative stays", () => {
   for (const { x, z } of city.bridges) {
     assert.equal(city.hitsBridge(x, 13, z, 9), false);
     assert.equal(city.hitsBridge(x, 27, z + 10.9, 0), true);
@@ -227,7 +227,7 @@ test("bridge girders, lamps, pylons and stays collide without blocking the under
       assert.equal(city.hitsBridge(x + side * bridgeSpan.pylonX, bridgeSpan.crossY, z, 0), true);
       const [height, anchor] = bridgeSpan.stays[0];
       const spanX = x + side * (bridgeSpan.pylonX + anchor) / 2;
-      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z + bridgeSpan.pylonZ, 0.8), false);
       assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z, 0), false);
     }
   }

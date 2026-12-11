@@ -125,7 +125,7 @@ function bridgeParts(bridge: CityTile) {
   const { x, z, w, d } = bridge;
   const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
   const slope = Math.atan2(top, BRIDGE_APPROACH);
-  const { pylonX, pylonZ, crossY, crossHeight, crossWidth, stayDepth, stays } = bridgeSpan;
+  const { pylonX, crossY, crossHeight, crossWidth } = bridgeSpan;
   return [
     { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85", span: true },
     ...[-1, 1].flatMap((side) => [
@@ -146,16 +146,6 @@ function bridgeParts(bridge: CityTile) {
         ];
       }).flat(),
       { x: x + side * pylonX, y: crossY, z, w: crossWidth, h: crossHeight, d: 2 * pylonZ, roll: 0, color: "#4e6368", span: true },
-      ...[-1, 1].flatMap(edge => {
-        const sideZ = z + edge * pylonZ;
-        const xPylon = x + side * pylonX;
-        return stays.map(([height, anchor]) => {
-          const dx = side * (anchor - pylonX);
-          return { x: xPylon + dx / 2, y: (top + height) / 2, z: sideZ,
-            w: Math.hypot(dx, height - top), h: stayDepth, d: stayDepth,
-            roll: Math.atan2(top - height, dx), color: "#4e6368", span: true };
-        });
-      }),
     ]),
   ].map(part => ({ ...part, cos: Math.cos(part.roll), sin: Math.sin(part.roll) }));
 }
