@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { CatmullRomCurve3, Vector3 } from "three";
 import { createFlightCity } from "../src/components/games/f16/city";
+import bridgeSpan from "../src/components/games/f16/bridgeSpan.json";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "../src/components/games/f16/edgeReturn";
 import { advanceRoute, advanceRouteFlight, FLIGHT_ROUTES, newRouteFlight, newRouteRun, routeMedal, toggleRoute, type Gate } from "../src/components/games/f16/routes";
 
@@ -210,7 +211,7 @@ test("the canal gates fly below three solid bridge decks", () => {
   assert.equal(under.length, 3);
 });
 
-test("bridge girders and lamp posts collide without blocking the underpass", () => {
+test("bridge girders, lamps, pylons and stays collide without blocking the underpass", () => {
   for (const { x, z } of city.bridges) {
     assert.equal(city.hitsBridge(x, 13, z, 9), false);
     assert.equal(city.hitsBridge(x, 27, z + 10.9, 0), true);
@@ -219,5 +220,15 @@ test("bridge girders and lamp posts collide without blocking the underpass", () 
     assert.equal(city.hitsBridge(x, 34, z, 0), false);
     assert.equal(city.hitsBridge(x + 0.6, 34, z + 12.5, 0), false);
     assert.equal(city.hitsBridge(x + 0.6, 35.4, z + 12.5, 0), true);
+    for (const side of [-1, 1]) {
+      assert.equal(city.hitsBridge(x + side * bridgeSpan.pylonX, 56, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(x + side * (bridgeSpan.pylonX + 1.5), 67, z + bridgeSpan.pylonZ, 0), false);
+      assert.equal(city.hitsBridge(x + side * (bridgeSpan.pylonX + 3.4), 27.5, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(x + side * bridgeSpan.pylonX, bridgeSpan.crossY, z, 0), true);
+      const [height, anchor] = bridgeSpan.stays[0];
+      const spanX = x + side * (bridgeSpan.pylonX + anchor) / 2;
+      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z + bridgeSpan.pylonZ, 0), true);
+      assert.equal(city.hitsBridge(spanX, (height + 30.6) / 2, z, 0), false);
+    }
   }
 });

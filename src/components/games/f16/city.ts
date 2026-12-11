@@ -1,4 +1,5 @@
 import { FACADE_STYLES as STYLE, generateCity, mulberry32, type Building } from "../shared/cityGen";
+import bridgeSpan from "./bridgeSpan.json";
 
 export const COURSE_GRID = { blocks: 16, blockSize: 70, roadWidth: 26 };
 const BLOCKS = 32;
@@ -116,15 +117,18 @@ const BRIDGE_CLEARANCE = 28;
 const BRIDGE_THICKNESS = 2.6;
 const BRIDGE_APPROACH = 77;
 const BRIDGE_LAMP_TOP = 35.6;
+const BRIDGE_PYLON_TOP = bridgeSpan.legLevels[bridgeSpan.legLevels.length - 1][0];
+const BRIDGE_PIER_HALF_WIDTH = Math.max(...bridgeSpan.pierLevels.map(level => level[1])) / 2;
+const BRIDGE_PIER_HALF_DEPTH = Math.max(...bridgeSpan.pierLevels.map(level => level[2])) / 2;
 
 function bridgeParts(bridge: CityTile) {
   const { x, z, w, d } = bridge;
   const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
   const slope = Math.atan2(top, BRIDGE_APPROACH);
+  const { pylonX, pylonZ, crossY, crossHeight, crossWidth, stayDepth, stays } = bridgeSpan;
   return [
     { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85", span: true },
     ...[-1, 1].flatMap((side) => [
-      { x: x + side * (w / 2 - 7), y: BRIDGE_CLEARANCE / 2, z, w: 5, h: BRIDGE_CLEARANCE, d: d - 3, roll: 0, color: "#8f8a80", span: false },
       { x: x + side * (w / 2 + BRIDGE_APPROACH / 2), y: top / 2 - BRIDGE_THICKNESS / 2, z,
         w: Math.hypot(BRIDGE_APPROACH, top), h: BRIDGE_THICKNESS, d, roll: -side * slope, color: "#777d85", span: false },
       { x, y: top + 0.65, z: z + side * (d / 2 - 0.5), w, h: 1.3, d: 0.8, roll: 0, color: "#acb5bf", span: true },
@@ -141,6 +145,17 @@ function bridgeParts(bridge: CityTile) {
             w: 0.72, h: 0.20, d: 0.52, roll: 0, color: "#4e6368", span: true },
         ];
       }).flat(),
+      { x: x + side * pylonX, y: crossY, z, w: crossWidth, h: crossHeight, d: 2 * pylonZ, roll: 0, color: "#4e6368", span: true },
+      ...[-1, 1].flatMap(edge => {
+        const sideZ = z + edge * pylonZ;
+        const xPylon = x + side * pylonX;
+        return stays.map(([height, anchor]) => {
+          const dx = side * (anchor - pylonX);
+          return { x: xPylon + dx / 2, y: (top + height) / 2, z: sideZ,
+            w: Math.hypot(dx, height - top), h: stayDepth, d: stayDepth,
+            roll: Math.atan2(top - height, dx), color: "#4e6368", span: true };
+        });
+      }),
     ]),
   ].map(part => ({ ...part, cos: Math.cos(part.roll), sin: Math.sin(part.roll) }));
 }
@@ -332,11 +347,29 @@ export function createFlightCity() {
   }
 
   const spans = bridges.map(bridgeParts);
+  const pylonSections = [bridgeSpan.pierLevels, bridgeSpan.legLevels].flatMap(levels =>
+    levels.slice(1).map(([top, topW, topD], i) => {
+      const [base, baseW, baseD] = levels[i];
+      return { base, top, baseW, baseD, slopeW: (topW - baseW) / (top - base), slopeD: (topD - baseD) / (top - base) };
+    }));
   function hitsBridge(x: number, y: number, z: number, radius: number) {
     if (Math.abs(x - canal.x) > canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius ||
-        y > BRIDGE_LAMP_TOP + radius) return false;
+        y > BRIDGE_PYLON_TOP + radius) return false;
+    const dxPylon = Math.abs(Math.abs(x - canal.x) - bridgeSpan.pylonX);
     for (let i = 0; i < bridges.length; i++) {
-      if (Math.abs(z - bridges[i].z) > roadWidth / 2 + radius) continue;
+      const dzBridge = Math.abs(z - bridges[i].z);
+      if (dzBridge > Math.max(roadWidth / 2, bridgeSpan.pylonZ + BRIDGE_PIER_HALF_DEPTH) + radius) continue;
+      const dzPylon = Math.abs(dzBridge - bridgeSpan.pylonZ);
+      if (dxPylon <= BRIDGE_PIER_HALF_WIDTH + radius && dzPylon <= BRIDGE_PIER_HALF_DEPTH + radius) {
+        for (const { base, top, baseW, baseD, slopeW, slopeD } of pylonSections) {
+          const low = Math.max(base, y - radius);
+          const high = Math.min(top, y + radius);
+          if (low > high) continue;
+          const rise = (slopeW > 0 ? high : low) - base;
+          if (dxPylon <= (baseW + rise * slopeW) / 2 + radius &&
+              dzPylon <= (baseD + rise * slopeD) / 2 + radius) return true;
+        }
+      }
       for (const part of spans[i]) {
         if (Math.abs(z - part.z) > part.d / 2 + radius) continue;
         const dx = x - part.x;

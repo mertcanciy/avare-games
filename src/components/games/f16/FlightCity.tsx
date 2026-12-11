@@ -163,7 +163,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   const occlusion = cityGroundOcclusion(city);
   applyGroundOcclusion(paving, occlusion, half);
   applyGroundOcclusion(roads, occlusion, half);
-  const { material: water, time: waterTime } = flightWater(night, canal);
+  const { material: water, time: waterTime, slopeTexture } = flightWater(night, canal);
   const outside = new THREE.MeshStandardMaterial({ map: fields, roughness: 1 });
   const marking = new THREE.MeshBasicMaterial({
     map: roadMarkingTexture(blockSize, roadWidth),
@@ -208,7 +208,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     return entry.mesh;
   }
 
-  append(root, batch("Bridge ramps and piers", box, hardscape, city.bridgeParts.filter(p => !p.span), (p, o) => {
+  append(root, batch("Bridge ramps", box, hardscape, city.bridgeParts.filter(p => !p.span), (p, o) => {
     o.position.set(p.x, p.y, p.z);
     o.scale.set(p.w, p.h, p.d);
     o.rotation.z = p.roll;
@@ -336,6 +336,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     asphalt.dispose();
     fields.dispose();
     occlusion.dispose();
+    slopeTexture.dispose();
   }
 
   const last = new THREE.Vector3(Infinity, Infinity, Infinity);
