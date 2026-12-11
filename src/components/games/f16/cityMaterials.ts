@@ -364,29 +364,53 @@ export function flightPaving() {
 }
 
 export function flightWater(night: number, canal: { x: number; width: number }) {
-  const material = new THREE.MeshStandardMaterial({ color: "#426a6f", roughness: 0.37, metalness: 0.18 });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.33 });
+  const time = { value: 0 };
+  const deep = new THREE.Color("#205866").lerp(new THREE.Color("#172738"), night);
+  const shallows = new THREE.Color("#517975").lerp(new THREE.Color("#344753"), night);
+  const horizon = new THREE.Color("#c6c7b2").lerp(new THREE.Color("#697089"), night);
+  const sky = new THREE.Color("#6e9bc4").lerp(new THREE.Color("#192b4c"), night);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.canalLight = { value: 1 - night * 0.72 };
-    shader.uniforms.canalSection = { value: new THREE.Vector2(canal.x, 2 / canal.width) };
+    shader.uniforms.canalTime = time;
+    shader.uniforms.canalSection = { value: new THREE.Vector2(canal.x, canal.width / 2) };
+    shader.uniforms.canalDeep = { value: deep };
+    shader.uniforms.canalShallows = { value: shallows };
+    shader.uniforms.canalHorizon = { value: horizon };
+    shader.uniforms.canalSky = { value: sky };
     shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
       varying vec3 canalPos;
     `).replace("#include <begin_vertex>", `#include <begin_vertex>
       canalPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
-      uniform float canalLight;
+      uniform float canalTime;
       uniform vec2 canalSection;
+      uniform vec3 canalDeep, canalShallows, canalHorizon, canalSky;
       varying vec3 canalPos;
     `).replace("#include <color_fragment>", `#include <color_fragment>
-      float depth = 1.0 - abs(canalPos.x - canalSection.x) * canalSection.y;
-      float ripple = sin(canalPos.z * 0.83 + sin(canalPos.x * 0.14)) * sin(canalPos.x * 0.25 + canalPos.z * 0.28);
-      ripple *= 1.0 - smoothstep(0.3, 2.0, fwidth(canalPos.z));
-      float viewHeight = abs(normalize(cameraPosition - canalPos).y);
-      diffuseColor.rgb *= mix(vec3(0.67, 0.93, 0.93), vec3(1.08, 1.18, 1.04), smoothstep(0.0, 0.14, depth));
-      diffuseColor.rgb *= 1.0 + ripple * 0.12;
-      diffuseColor.rgb += vec3(0.14, 0.23, 0.28) * pow(1.0 - viewHeight, 4.0) * canalLight;
+      vec2 p = vec2(canalPos.x - canalSection.x, canalPos.z);
+      float bank = canalSection.y - abs(p.x);
+      vec3 waves = vec3(dot(p, vec2(0.48, 0.18)), dot(p, vec2(-0.39, 0.71)), dot(p, vec2(1.86, 0.64)))
+        + vec3(1.45 * sin(dot(p, vec2(0.08, -0.15))), 1.20 * sin(dot(p, vec2(0.14, 0.09))), 0.95 * sin(p.x * 0.45));
+      vec3 phase = waves - canalTime * vec3(1.45, 1.93, 3.44);
+      vec3 waveSlope = cos(phase) * (1.0 - smoothstep(vec3(0.2), vec3(2.4), fwidth(waves)));
+      vec2 slope = waveSlope.x * vec2(0.065, 0.025)
+        + waveSlope.y * vec2(-0.031, 0.059) + waveSlope.z * vec2(0.040, 0.014);
+      vec3 waterNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+      vec3 toEye = normalize(cameraPosition - canalPos);
+      float fresnel = pow(1.0 - clamp(dot(waterNormal, toEye), 0.0, 1.0), 5.0);
+      float skyHeight = max(0.0, reflect(-toEye, waterNormal).y);
+      vec3 reflectedSky = mix(canalHorizon, canalSky, smoothstep(0.0, 0.58, skyHeight));
+      float edgeWave = bank + 0.20 * sin(phase.x) + 0.10 * sin(phase.y);
+      float foam = (1.0 - smoothstep(0.14, 1.10, abs(edgeWave)))
+        * smoothstep(-0.15, 0.85, sin(p.y * 0.54 + sin(phase.x))) * 0.17;
+      diffuseColor.rgb = mix(canalShallows, canalDeep, smoothstep(0.0, 14.0, bank));
+      diffuseColor.rgb *= 1.0 + waveSlope.x * waveSlope.y * 0.08;
+      diffuseColor.rgb = mix(diffuseColor.rgb, reflectedSky, 0.06 + 0.66 * fresnel + foam);
+    `).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+      normal = normalize(mat3(viewMatrix) * waterNormal);
     `);
   };
   material.customProgramCacheKey = () => "flight-city-water";
-  return material;
+  return { material, time };
 }

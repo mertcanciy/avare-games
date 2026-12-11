@@ -1,6 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { Suspense, useLayoutEffect, useRef } from "react";
+import { useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { makeFacadeAttributes } from "../shared/facade";
@@ -118,6 +119,28 @@ function treeCrown(geometry: THREE.BufferGeometry, round: boolean) {
   return geometry;
 }
 
+const bridgeAsset = "/models/f16-canal-bridge.glb";
+
+function BridgeSpans({ bridges }: { bridges: FlightCityData["bridges"] }) {
+  const { scene } = useGLTF(bridgeAsset, false, false);
+  const bridge = scene.getObjectByName("Canal_span") as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+  const group = useRef<THREE.Group>(null);
+  useLayoutEffect(() => {
+    const parent = group.current!;
+    const { mesh } = batch("Bridge decks and steelwork", bridge.geometry, bridge.material, bridges, (p, o) => {
+      o.position.set(p.x, 0, p.z);
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return () => {
+      parent.remove(mesh);
+      mesh.dispose();
+    };
+  }, [bridge, bridges]);
+  return <group ref={group} />;
+}
+
 function makeCityMeshes(city: FlightCityData, night: number) {
   const { half, canal, chunks, blockSize, roadWidth } = city;
   const root = new THREE.Group();
@@ -140,7 +163,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   const occlusion = cityGroundOcclusion(city);
   applyGroundOcclusion(paving, occlusion, half);
   applyGroundOcclusion(roads, occlusion, half);
-  const water = flightWater(night, canal);
+  const { material: water, time: waterTime } = flightWater(night, canal);
   const outside = new THREE.MeshStandardMaterial({ map: fields, roughness: 1 });
   const marking = new THREE.MeshBasicMaterial({
     map: roadMarkingTexture(blockSize, roadWidth),
@@ -167,7 +190,9 @@ function makeCityMeshes(city: FlightCityData, night: number) {
   const right = canal.x + canal.width / 2;
   const fieldGeo = fieldGeometry(half);
   const waterGeo = canalGeometry(city);
-  root.add(new THREE.Mesh(fieldGeo, outside), new THREE.Mesh(waterGeo, water));
+  const canalSurface = new THREE.Mesh(waterGeo, water);
+  canalSurface.receiveShadow = true;
+  root.add(new THREE.Mesh(fieldGeo, outside), canalSurface);
   const groundGeos = [
     fieldGeo,
     waterGeo,
@@ -183,7 +208,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     return entry.mesh;
   }
 
-  append(root, batch("Canal bridges", box, hardscape, city.bridgeParts, (p, o) => {
+  append(root, batch("Bridge ramps and piers", box, hardscape, city.bridgeParts.filter(p => !p.span), (p, o) => {
     o.position.set(p.x, p.y, p.z);
     o.scale.set(p.w, p.h, p.d);
     o.rotation.z = p.roll;
@@ -331,7 +356,7 @@ function makeCityMeshes(city: FlightCityData, night: number) {
     }
   }
 
-  return { root, updateDetails, updateTraffic, dispose };
+  return { root, updateDetails, updateTraffic, waterTime, dispose };
 }
 
 export default function FlightCity({ city, night }: { city: FlightCityData; night: number }) {
@@ -339,11 +364,12 @@ export default function FlightCity({ city, night }: { city: FlightCityData; nigh
   const updateCity = useRef<((position: THREE.Vector3, time: number) => void) | null>(null);
   useLayoutEffect(() => {
     const parent = group.current!;
-    const { root, updateDetails, updateTraffic, dispose } = makeCityMeshes(city, night);
+    const { root, updateDetails, updateTraffic, waterTime, dispose } = makeCityMeshes(city, night);
     parent.add(root);
     updateCity.current = (position, time) => {
       updateDetails(position);
       updateTraffic(time);
+      waterTime.value = time;
     };
     return () => {
       parent.remove(root);
@@ -354,5 +380,7 @@ export default function FlightCity({ city, night }: { city: FlightCityData; nigh
 
   useFrame(({ camera, clock }) => updateCity.current?.(camera.position, clock.elapsedTime));
 
-  return <group ref={group} />;
+  return <group ref={group}>
+    <Suspense fallback={null}><BridgeSpans bridges={city.bridges} /></Suspense>
+  </group>;
 }
