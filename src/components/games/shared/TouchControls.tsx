@@ -10,7 +10,7 @@
 // clusters), the steering wheel, the floating stick and the throttle lever.
 
 import { useEffect } from "react";
-import { ChevronsDown, ChevronsUp, CircleParking, Feather, Flame, Footprints, Lightbulb, Megaphone, MoveUpRight, Palette, Rotate3d, RotateCcw, Sparkles, SwitchCamera, Zap } from "lucide-react";
+import { ChevronsDown, ChevronsUp, CircleParking, Feather, Flame, Footprints, Lightbulb, Megaphone, MoveUpRight, Palette, Rotate3d, RotateCcw, Route, Sparkles, SwitchCamera, Zap } from "lucide-react";
 import type { GameSlug } from "@/lib/games";
 import { releaseAllVirtual, virtualKeys, virtualSteer, virtualStick, virtualThrottle } from "./input";
 import { useTouchPrefs } from "./touchPrefs";
@@ -171,6 +171,7 @@ const LAYOUTS: Record<GameSlug, Layout> = {
     top: [
       { code: "KeyC", label: "Kokpit", icon: SwitchCamera, tap: true },
       { code: "KeyR", label: "Sıfırla", icon: RotateCcw, tap: true },
+      { code: "KeyF", label: "Rota", icon: Route, tap: true },
     ],
   },
   traffic: {
@@ -222,6 +223,7 @@ export const TOUCH_HELP: Record<GameSlug, string[]> = {
     "Sol başparmak: yana it uçak yatıp döner, yukarı / aşağı it tırmanır / alçalır; bırakınca düzelir",
     "Çubuğu sonuna kadar it (halka kırmızı yanar): yukarı = takla atar, yana = sert dönüş",
     "Sağdaki kol gaz; en üste itersen afterburner. Tonoz: yana takla",
+    "Sarı halkadan geçerek süreli rotaya başla. Rota düğmesi en yakın rotayı işaretler veya seçili rotayı iptal eder.",
   ],
   traffic: [
     "Direksiyona dokun, parmağını sağa sola kaydır",

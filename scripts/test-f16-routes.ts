@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { CatmullRomCurve3, Vector3 } from "three";
 import { createFlightCity } from "../src/components/games/f16/city";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "../src/components/games/f16/edgeReturn";
-import { advanceRoute, FLIGHT_ROUTES, newRouteRun, routeMedal, type Gate } from "../src/components/games/f16/routes";
+import { advanceRoute, advanceRouteFlight, FLIGHT_ROUTES, newRouteFlight, newRouteRun, routeMedal, toggleRoute, type Gate } from "../src/components/games/f16/routes";
 
 const city = createFlightCity();
 const [canyon, canal] = FLIGHT_ROUTES;
@@ -12,6 +12,54 @@ function pass(gate: Gate, offset = 0) {
   const { x, y, z, nx, nz } = gate;
   return [{ x: x - nx * 4, y: y + offset, z: z - nz * 4 }, { x: x + nx * 4, y: y + offset, z: z + nz * 4 }] as const;
 }
+
+test("free flight starts a route only through its first ring and returns to free flight at the finish", () => {
+  const flight = newRouteFlight();
+  const first = canyon.gates[0];
+  const [before, after] = pass(first);
+  assert.equal(advanceRouteFlight(flight, after, before, 1), null, "wrong-way marker crossing");
+  assert.equal(advanceRouteFlight(flight, ...pass(first, first.radius + 1), 1), null);
+  assert.equal(advanceRouteFlight(flight, ...pass(canyon.gates[1]), 1), null);
+  assert.equal(flight.active === null, true);
+  assert.equal(advanceRouteFlight(flight, before, after, 1)?.points, 100);
+  assert.deepEqual(flight.active?.run, { ...newRouteRun(), next: 1, hits: 1, combo: 1, bestCombo: 1, elapsed: 0.5 });
+  canyon.gates.slice(1).forEach((gate) => advanceRouteFlight(flight, ...pass(gate), 1));
+  assert.equal(flight.active === null, true);
+  const result = flight.result;
+  assert.equal(result?.kind, "finish");
+  assert.ok(result?.run);
+  assert.equal(routeMedal(canyon, result.run), "altın");
+  assert.equal(advanceRouteFlight(flight, ...pass(canal.gates[0]), 1)?.points, 100);
+  assert.equal(flight.active?.route, canal);
+});
+
+test("the route key arms the nearest start without running the clock and can cancel before or after entry", () => {
+  const flight = newRouteFlight();
+  const first = canal.gates[0];
+  const [before] = pass(first);
+  toggleRoute(flight, before);
+  assert.deepEqual(flight.active, { route: canal, run: null });
+  assert.equal(advanceRouteFlight(flight, ...pass(canyon.gates[0]), 4), null);
+  toggleRoute(flight, before);
+  assert.equal(flight.active, null);
+  assert.equal(flight.result?.kind, "cancel");
+  toggleRoute(flight, before);
+  advanceRouteFlight(flight, ...pass(first), 1);
+  toggleRoute(flight, before);
+  assert.equal(flight.active, null);
+  assert.equal(flight.result?.run?.elapsed, 0.5);
+  assert.equal(flight.result?.kind, "cancel");
+});
+
+test("an unsuccessful finish clears the active route and keeps the no-medal result", () => {
+  const flight = newRouteFlight();
+  canyon.gates.forEach((gate, i) => advanceRouteFlight(flight, ...pass(gate, i === 2 ? gate.radius + 1 : 0), 1));
+  assert.equal(flight.active, null);
+  assert.equal(flight.result?.kind, "finish");
+  assert.ok(flight.result?.run);
+  assert.equal(flight.result.run.hits, canyon.gates.length - 1);
+  assert.equal(routeMedal(canyon, flight.result.run), null);
+});
 
 test("swept ordered gates score once, cap the combo and stop at the route length", () => {
   const run = newRouteRun();

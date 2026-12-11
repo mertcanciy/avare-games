@@ -21,7 +21,7 @@ import { createFlightCity } from "./f16/city";
 import { getReturnAltitude, getReturnClimbRun, getTargetSpeed, RETURN_BUFFER, RETURN_CLIMB_PITCH, RETURN_MARGIN, RETURN_TURN_RATE, shouldStartReturn } from "./f16/edgeReturn";
 import { Ribbon } from "./f16/Ribbon";
 import RouteGates from "./f16/RouteGates";
-import { advanceRoute, DEFAULT_ROUTE, getFlightRoute, newRouteRun, routeMedal, type FlightRoute, type Gate, type RouteId } from "./f16/routes";
+import { advanceRouteFlight, endRoute, newRouteFlight, routeMedal, toggleRoute, type Gate, type RouteActivity, type RouteResult } from "./f16/routes";
 import { DEFAULT_PLANE, PLANES, type PlaneId, type PreviewCamera } from "./f16/planes";
 import { getGame } from "@/lib/games";
 import { trackScore } from "@/lib/sessionScore";
@@ -30,6 +30,7 @@ const ACCENT = getGame("f16")!.accent;
 const PRESET = "golden" as const;
 const SUB = 1 / 120;
 const CRASH_RESET = 3.2;
+const FREE_FLIGHT_SPAWN = new THREE.Vector3(-960, 85, 0);
 const SHOWCASE_CENTER = new THREE.Vector3(0, 210, 0);
 const SHOWCASE_HEADING = 0.48;
 const SHOWCASE_VIEWS: Record<PreviewCamera, { angle: number; elevation: number; distance: number }> = {
@@ -170,7 +171,8 @@ interface Hud {
   crashed: boolean;
   cockpit: boolean;
   score: number;
-  run: ReturnType<typeof newRouteRun>;
+  route: RouteActivity | null;
+  result: RouteResult | null;
   lowPass: boolean;
   afterburner: boolean;
   bannerId: number;
@@ -239,29 +241,25 @@ function placeGateCue(el: HTMLDivElement, cam: THREE.PerspectiveCamera, gate: Ga
 function F16Scene({
   started,
   planeId,
-  route,
   previewCamera,
   onHud,
   reticle,
   warningRef,
   cueRef,
-  retryRef,
 }: {
   started: boolean;
   planeId: PlaneId;
-  route: FlightRoute;
   previewCamera?: PreviewCamera;
   onHud: (h: Hud) => void;
   reticle: React.RefObject<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>;
   warningRef: React.RefObject<HTMLDivElement | null>;
   cueRef: RefObject<HTMLDivElement | null>;
-  retryRef: RefObject<boolean>;
 }) {
   const photo = useMemo(() => readPhoto(), []);
   const city = useMemo(() => createFlightCity(), []);
   const returnBoundary = city.half + RETURN_MARGIN;
   const returnAltitude = useMemo(() => getReturnAltitude(city), [city]);
-  const runRef = useRef(newRouteRun());
+  const flight = useRef(newRouteFlight());
   const needsLaunch = useRef(true);
 
   const keys = useKeys(started);
@@ -303,9 +301,9 @@ function F16Scene({
   const ribbonList = useMemo(() => [ribbons.tipL, ribbons.tipR, ribbons.lerxL, ribbons.lerxR], [ribbons]);
   const candRef = useRef<Building[]>([]);
 
-  const startQ = useMemo(() => new THREE.Quaternion().setFromAxisAngle(WORLD_UP, route.yaw), [route]);
+  const startQ = useMemo(() => new THREE.Quaternion().setFromAxisAngle(WORLD_UP, Math.PI / 2), []);
   const st = useRef({
-    pos: route.spawn.clone(),
+    pos: FREE_FLIGHT_SPAWN.clone(),
     q: startQ.clone(),
     camQ: startQ.clone(),
     speed: 95,
@@ -335,6 +333,7 @@ function F16Scene({
     shake: 0,
     prox: 0,
     lastHud: "",
+    lastRouteResult: null as RouteResult | null,
     stall: false,
     yawIn: 0,
     photoT: 0,
@@ -373,7 +372,7 @@ function F16Scene({
 
   const reset = () => {
     const s = st.current;
-    s.pos.copy(route.spawn);
+    s.pos.copy(FREE_FLIGHT_SPAWN);
     s.q.copy(startQ);
     s.camQ.copy(startQ);
     s.speed = 95;
@@ -382,7 +381,7 @@ function F16Scene({
     s.crashT = 0;
     s.score = 0;
     trackScore(0);
-    runRef.current = newRouteRun();
+    flight.current = newRouteFlight();
     s.acc = 0;
     s.lowPassT = 0;
     s.lowPassAcc = 0;
@@ -409,7 +408,7 @@ function F16Scene({
     if (s.crashed) return;
     s.crashed = true;
     s.crashT = 0;
-    runRef.current.combo = 0;
+    endRoute(flight.current, "crash");
     s.shake = 1.4;
     _fwd.set(0, 0, 1).applyQuaternion(s.q);
     _v.copy(_fwd).multiplyScalar(s.speed);
@@ -492,10 +491,14 @@ function F16Scene({
     const active = started || !!photo;
 
     if (started && !photo) {
-      if (needsLaunch.current || retryRef.current || edge(k, "KeyR")) {
+      if (edge(k, "KeyR") || needsLaunch.current) {
         needsLaunch.current = false;
-        retryRef.current = false;
         reset();
+      }
+      if (edge(k, "KeyF") && !s.crashed) toggleRoute(flight.current, s.pos);
+      if (flight.current.toastTime > 0) {
+        flight.current.toastTime -= dt;
+        if (flight.current.toastTime <= 0) flight.current.result = null;
       }
       if (edge(k, "KeyC")) s.cockpit = !s.cockpit;
       if (edge(k, "Space") && !s.crashed && !s.edgeReturn && s.barrelT <= 0) {
@@ -565,14 +568,14 @@ function F16Scene({
         s.photoBoomed = true;
         crash();
       }
-    } else if (started && !s.crashed && !runRef.current.finished) {
+    } else if (started && !s.crashed) {
       // Compensate for the physics catch-up limit on slow frames, not for time spent away.
       const timeScale = dt > 0 ? Math.min(rawDt, 0.25) / dt : 1;
       s.acc += dt;
       while (s.acc >= SUB) {
         s.acc -= SUB;
         step(SUB, SUB * timeScale);
-        if (s.crashed || runRef.current.finished) break;
+        if (s.crashed) break;
       }
     }
 
@@ -719,6 +722,9 @@ function F16Scene({
     cam.far = 4500;
     cam.updateProjectionMatrix();
 
+    const activity = flight.current.active;
+    const nextGate = activity?.route.gates[activity.run?.next ?? 0];
+
     // ---- in-cockpit HUD data (30 Hz is plenty) ----
     s.hudCanvasT += dt;
     if (s.cockpit && s.hudCanvasT > 1 / 30) {
@@ -736,7 +742,7 @@ function F16Scene({
       h.mach = s.speed / 340;
       h.cueX = NaN;
       h.cueY = NaN;
-      const r = route.gates[runRef.current.next];
+      const r = nextGate;
       if (r) {
         _v.set(r.x - s.pos.x, r.y - s.pos.y, r.z - s.pos.z);
         _v.applyQuaternion(_qInv.copy(s.q).invert());
@@ -746,7 +752,6 @@ function F16Scene({
     }
 
     const cue = cueRef.current;
-    const nextGate = route.gates[runRef.current.next];
     if (cue) {
       if (started && !photo && !s.crashed && nextGate) placeGateCue(cue, cam, nextGate);
       else cue.style.visibility = "hidden";
@@ -762,7 +767,8 @@ function F16Scene({
     s.hudT += dt;
     if (s.hudT > 0.1) {
       s.hudT = 0;
-      const run = runRef.current;
+      const { active: activity, result } = flight.current;
+      const run = activity?.run;
       const nh: Hud = {
         speed: Math.round(s.speed * 3.6),
         alt: Math.round(s.pos.y),
@@ -770,7 +776,8 @@ function F16Scene({
         crashed: s.crashed,
         cockpit: s.cockpit,
         score: s.score,
-        run: { ...run, elapsed: Math.round(run.elapsed * 10) / 10 },
+        route: activity ? { route: activity.route, run: run ? { ...run, elapsed: Math.round(run.elapsed * 10) / 10 } : null } : null,
+        result,
         lowPass: s.lowPassT > 0.3,
         afterburner: s.ab > 0.5,
         bannerId: s.bannerT > 0 ? s.bannerId : 0,
@@ -778,10 +785,10 @@ function F16Scene({
         stall: s.stall,
         g: Math.round(s.g * 10) / 10,
       };
-      if (run.finished) nh.run.elapsed = run.elapsed;
-      const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${run.next}|${run.hits}|${run.combo}|${nh.run.elapsed}|${run.finished}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}`;
-      if (key !== s.lastHud) {
+      const key = `${nh.speed}|${nh.alt}|${nh.throttle}|${nh.crashed}|${nh.cockpit}|${nh.score}|${activity?.route.id}|${run?.next}|${run?.hits}|${run?.combo}|${nh.route?.run?.elapsed}|${nh.lowPass}|${nh.afterburner}|${nh.bannerId}|${nh.stall}|${nh.g}`;
+      if (key !== s.lastHud || result !== s.lastRouteResult) {
         s.lastHud = key;
+        s.lastRouteResult = result;
         onHud(nh);
       }
     }
@@ -1016,23 +1023,21 @@ function F16Scene({
         stt.lowPassT = 0;
       }
 
-      const run = runRef.current;
-      const previous = run.next;
-      const points = advanceRoute(route, run, _beforeMove, stt.pos, seconds);
+      const crossing = advanceRouteFlight(flight.current, _beforeMove, stt.pos, seconds);
+      if (!crossing) return;
+      const { gate, points, combo, skipped } = crossing;
       if (points) {
-        const gate = route.gates[run.next - 1];
         stt.score += points;
         trackScore(stt.score);
-        banner(run.next > previous + 1 ? `Halka atlandı · +${points} · ×1` : `+${points} · ×${run.combo}`);
+        banner(skipped ? `Halka atlandı · +${points} · ×1` : `+${points} · ×${combo}`);
         _v.set(gate.x, gate.y, gate.z);
         for (let p = 0; p < 24; p++) {
           _v2.set((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30);
           sparks.current?.emit(_v, _v2, { life: 0.7, size: 2.5, color: "#7dd3fc", grow: 1 });
         }
-      } else if (run.next !== previous) {
+      } else {
         banner("Halka kaçtı · Kombo sıfırlandı");
       }
-      if (run.finished && document.pointerLockElement) document.exitPointerLock();
     }
   });
 
@@ -1051,7 +1056,7 @@ function F16Scene({
       <primitive object={ribbons.tipR.mesh} />
       <primitive object={ribbons.lerxL.mesh} />
       <primitive object={ribbons.lerxR.mesh} />
-      <RouteGates route={route} run={runRef} visible={!previewCamera && !photo} />
+      <RouteGates flight={flight} visible={started && !photo} />
       <Particles ref={sparks} count={300} gravity={0} drag={1.5} blending={THREE.AdditiveBlending} life={0.8} />
       <Explosion ref={boom} />
       <WorldEffects preset={PRESET} started={started} />
@@ -1059,14 +1064,11 @@ function F16Scene({
   );
 }
 
-export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAULT_ROUTE, previewCamera, onRouteMenu }: {
+export default function F16({ started, planeId = DEFAULT_PLANE, previewCamera }: {
   started: boolean;
   planeId?: PlaneId;
-  routeId?: RouteId;
   previewCamera?: PreviewCamera;
-  onRouteMenu?: () => void;
 }) {
-  const route = getFlightRoute(routeId);
   const [hud, setHud] = useState<Hud>({
     speed: 0,
     alt: 0,
@@ -1074,7 +1076,8 @@ export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAUL
     crashed: false,
     cockpit: false,
     score: 0,
-    run: newRouteRun(),
+    route: null,
+    result: null,
     lowPass: false,
     afterburner: false,
     bannerId: 0,
@@ -1088,10 +1091,12 @@ export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAUL
   const reticle = useRef<{ aim: HTMLDivElement | null; nose: HTMLDivElement | null }>({ aim: null, nose: null });
   const warningRef = useRef<HTMLDivElement>(null);
   const cueRef = useRef<HTMLDivElement>(null);
-  const retryRef = useRef(false);
-  const { run } = hud;
-  const medal = routeMedal(route, run);
-  const showRoute = started && !photoMode;
+  const { route: activity, result } = hud;
+  const route = activity?.route;
+  const run = activity?.run;
+  const medal = result?.kind === "finish" && result.run ? routeMedal(result.route, result.run) : null;
+  const showFlight = started && !photoMode;
+  const routeToggle = touch ? "Rota düğmesi" : "F";
   const [locked, setLocked] = useState(false);
   // touch: the how-to line only for the first seconds of play
   const [hintGone, setHintGone] = useState(false);
@@ -1109,8 +1114,8 @@ export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAUL
   const dpr = useCanvasDpr();
   const frameloop = useSceneFrameloop();
   const scene = useMemo(() => (
-    <F16Scene started={started} planeId={planeId} route={route} previewCamera={previewCamera} onHud={setHud} reticle={reticle} warningRef={warningRef} cueRef={cueRef} retryRef={retryRef} />
-  ), [started, planeId, route, previewCamera, setHud]);
+    <F16Scene started={started} planeId={planeId} previewCamera={previewCamera} onHud={setHud} reticle={reticle} warningRef={warningRef} cueRef={cueRef} />
+  ), [started, planeId, previewCamera, setHud]);
   return (
     <div className="absolute inset-0">
       {/* reticles are positioned every frame from the scene (see F16Scene) */}
@@ -1153,20 +1158,24 @@ export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAUL
         {/* touch: the throttle lever shows it */}
         {!touch && <HudBar label="Gaz" value={hud.throttle} accent="#f97316" />}
       </HudStack>}
-      {showRoute && (
+      {showFlight && route && (
         <div className="hud-avoid-song pointer-events-none absolute inset-x-0 top-16 flex justify-center px-2 text-white min-[1000px]:top-4 short:top-12">
           <div className="rounded-xl border border-white/25 bg-slate-950/85 px-3 py-1.5 text-center shadow-lg">
-            <div className="flex items-baseline justify-center gap-3 text-xs font-semibold tabular-nums">
-              <span className="hidden text-sky-200 sm:inline short:hidden">{route.name}</span>
-              <span className="text-base font-extrabold">{run.elapsed.toFixed(1)} sn</span>
-              <span>{run.hits}/{route.gates.length} halka</span>
-              <span className={run.combo > 1 ? "text-amber-300" : "text-sky-200"}>Kombo {run.combo ? `×${run.combo}` : "—"}</span>
-            </div>
-            <div className="flex justify-center gap-3 text-[10px] font-semibold tabular-nums">
-              <span className="text-amber-300">Altın {route.targets[0]} sn</span>
-              <span className="text-slate-200">Gümüş {route.targets[1]} sn</span>
-              <span className="text-orange-300">Bronz {route.targets[2]} sn</span>
-            </div>
+            {run ? (
+              <>
+                <div className="flex items-baseline justify-center gap-3 text-xs font-semibold tabular-nums">
+                  <span className="hidden text-sky-200 sm:inline short:hidden">{route.name}</span>
+                  <span className="text-base font-extrabold">{run.elapsed.toFixed(1)} sn</span>
+                  <span>{run.hits}/{route.gates.length} halka</span>
+                  <span className={run.combo > 1 ? "text-amber-300" : "text-sky-200"}>Kombo {run.combo ? `×${run.combo}` : "—"}</span>
+                </div>
+                <div className="flex justify-center gap-3 text-[10px] font-semibold tabular-nums">
+                  <span className="text-amber-300">Altın {route.targets[0]} sn</span>
+                  <span className="text-slate-200">Gümüş {route.targets[1]} sn</span>
+                  <span className="text-orange-300">Bronz {route.targets[2]} sn</span>
+                </div>
+              </>
+            ) : <p className="text-xs font-semibold text-amber-200">{route.name} · Başlangıç halkasından geç</p>}
           </div>
         </div>
       )}
@@ -1181,29 +1190,27 @@ export default function F16({ started, planeId = DEFAULT_PLANE, routeId = DEFAUL
           tone="danger"
         />
       )}
-      {showRoute && run.finished && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 px-3">
-          <section aria-label="Rota sonucu" className="w-full max-w-xs rounded-2xl border border-white/25 bg-slate-950/95 p-5 text-center text-white shadow-2xl">
-            <p className="text-xs font-bold tracking-widest text-sky-200 uppercase">{route.name}</p>
-            {medal && <MedalIcon aria-hidden className={`mx-auto mt-2 size-8 ${medal === "altın" ? "text-amber-300" : medal === "gümüş" ? "text-slate-200" : "text-orange-300"}`} />}
-            <h2 className="mt-2 text-2xl font-extrabold">{medal === "altın" ? "Altın Madalya" : medal === "gümüş" ? "Gümüş Madalya" : medal === "bronz" ? "Bronz Madalya" : "Rota tamamlandı"}</h2>
-            <p className="mt-2 text-sm tabular-nums text-slate-200">{run.elapsed.toFixed(2)} sn · {run.hits}/{route.gates.length} halka · {hud.score} puan</p>
-            <p className="mt-1 text-xs text-slate-300">
-              {run.hits < route.gates.length ? `Kaçan halka: ${route.gates.length - run.hits} · Madalya için tüm halkalardan geç` :
-                !medal ? "Madalya için süre hedefini yakala" : `En iyi kombo ×${run.bestCombo}`}
+      {showFlight && result && (
+        <div className="hud-avoid-song pointer-events-none absolute inset-x-0 top-16 z-10 flex justify-center px-2 min-[1000px]:top-4 short:top-12">
+          <section role="status" aria-label="Rota sonucu" className="rounded-xl border border-white/25 bg-slate-950/90 px-4 py-2 text-center text-white shadow-lg">
+            <p className="text-xs font-semibold text-sky-200">{result.route.name}</p>
+            <p className="flex items-center justify-center gap-1.5 text-sm font-extrabold">
+              {medal && <MedalIcon aria-hidden className={`size-4 ${medal === "altın" ? "text-amber-300" : medal === "gümüş" ? "text-slate-200" : "text-orange-300"}`} />}
+              {medal === "altın" ? "Altın Madalya" : medal === "gümüş" ? "Gümüş Madalya" : medal === "bronz" ? "Bronz Madalya" :
+                result.kind === "cancel" ? "Rota iptal edildi" : result.kind === "crash" ? "Rota yarıda kaldı" : "Madalya alınamadı"}
             </p>
-            <div className="mt-4 flex justify-center gap-2">
-              <button type="button" onClick={() => { retryRef.current = true; }} className="cursor-pointer rounded-lg bg-sky-200 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-white">Tekrar uç</button>
-              {onRouteMenu && <button type="button" onClick={onRouteMenu} className="cursor-pointer rounded-lg border border-white/30 px-3 py-2 text-sm font-bold hover:bg-white/15">Rota seç</button>}
-            </div>
+            {result.run && <p className="text-xs tabular-nums text-slate-200">{result.run.elapsed.toFixed(2)} sn · {result.run.hits}/{result.route.gates.length} halka · En iyi kombo ×{result.run.bestCombo}</p>}
           </section>
         </div>
       )}
-      {showRoute && !run.finished && !hud.crashed && !locked && (
+      {showFlight && !hud.crashed && !locked && (
         <HudCenter text="Ekrana tıkla, fareyle nişan al: uçak beyaz halkaya döner. Esc ile bırak." className="top-32! narrow:px-4" />
       )}
-      {showRoute && !run.finished && !hud.crashed && (!touch || !hintGone) && (
-        <HudHint text="C: kokpit · parlayan halkayı takip et · R: baştan uç" touchText="Sol başparmak: yana it dön, yukarı it tırman · sağdaki kol gaz" />
+      {showFlight && !hud.crashed && (!touch || !hintGone || !!activity) && (
+        <HudHint
+          text={activity ? `${routeToggle}: rotayı iptal et · C: kokpit · R: baştan uç` : "Sarı halkadan geç veya F ile en yakın rotayı işaretle · C: kokpit · R: baştan uç"}
+          touchText={activity ? `${routeToggle}: rotayı iptal et` : "Sarı halkadan geç veya Rota düğmesiyle en yakın rotayı işaretle"}
+        />
       )}
     </div>
   );
