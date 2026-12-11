@@ -232,3 +232,14 @@ test("bridge girders, lamps and pylons collide without blocking the underpass or
     }
   }
 });
+
+test("bridge probes can clear pylon tips and crossbeam corners diagonally", () => {
+  const { pylonX, pylonZ, legLevels, crossY, crossHeight, crossWidth } = bridgeSpan;
+  const [top, topWidth] = legLevels[legLevels.length - 1];
+  for (const { x, z } of city.bridges) {
+    assert.equal(city.hitsBridge(x + pylonX + topWidth / 2 + 0.75, top + 0.75, z + pylonZ, 1), false);
+    assert.equal(city.hitsBridge(x + pylonX + topWidth / 2 + 0.6, top + 0.6, z + pylonZ, 1), true);
+    assert.equal(city.hitsBridge(x + pylonX + crossWidth / 2 + 0.75, crossY + crossHeight / 2 + 0.75, z, 1), false);
+    assert.equal(city.hitsBridge(x + pylonX + crossWidth / 2 + 0.6, crossY + crossHeight / 2 + 0.6, z, 1), true);
+  }
+});

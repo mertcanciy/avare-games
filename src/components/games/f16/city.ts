@@ -125,7 +125,7 @@ function bridgeParts(bridge: CityTile) {
   const { x, z, w, d } = bridge;
   const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
   const slope = Math.atan2(top, BRIDGE_APPROACH);
-  const { pylonX, crossY, crossHeight, crossWidth } = bridgeSpan;
+  const { pylonX, pylonZ, crossY, crossHeight, crossWidth } = bridgeSpan;
   return [
     { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85", span: true },
     ...[-1, 1].flatMap((side) => [
@@ -340,32 +340,48 @@ export function createFlightCity() {
   const pylonSections = [bridgeSpan.pierLevels, bridgeSpan.legLevels].flatMap(levels =>
     levels.slice(1).map(([top, topW, topD], i) => {
       const [base, baseW, baseD] = levels[i];
-      return { base, top, baseW, baseD, slopeW: (topW - baseW) / (top - base), slopeD: (topD - baseD) / (top - base) };
+      return { base, top, halfW: baseW / 2, halfD: baseD / 2,
+        slopeW: (topW - baseW) / (2 * (top - base)), slopeD: (topD - baseD) / (2 * (top - base)) };
     }));
   function hitsBridge(x: number, y: number, z: number, radius: number) {
     if (Math.abs(x - canal.x) > canal.width / 2 + BRIDGE_APPROACH + BRIDGE_THICKNESS + radius ||
         y > BRIDGE_PYLON_TOP + radius) return false;
     const dxPylon = Math.abs(Math.abs(x - canal.x) - bridgeSpan.pylonX);
+    const radiusSq = radius * radius;
     for (let i = 0; i < bridges.length; i++) {
       const dzBridge = Math.abs(z - bridges[i].z);
       if (dzBridge > Math.max(roadWidth / 2, bridgeSpan.pylonZ + BRIDGE_PIER_HALF_DEPTH) + radius) continue;
       const dzPylon = Math.abs(dzBridge - bridgeSpan.pylonZ);
       if (dxPylon <= BRIDGE_PIER_HALF_WIDTH + radius && dzPylon <= BRIDGE_PIER_HALF_DEPTH + radius) {
-        for (const { base, top, baseW, baseD, slopeW, slopeD } of pylonSections) {
+        for (const { base, top, halfW, halfD, slopeW, slopeD } of pylonSections) {
           const low = Math.max(base, y - radius);
           const high = Math.min(top, y + radius);
           if (low > high) continue;
-          const rise = (slopeW > 0 ? high : low) - base;
-          if (dxPylon <= (baseW + rise * slopeW) / 2 + radius &&
-              dzPylon <= (baseD + rise * slopeD) / 2 + radius) return true;
+          const xGap = dxPylon - halfW;
+          const zGap = dzPylon - halfD;
+          const rise = y - base;
+          if (xGap - (slopeW > 0 ? high - base : low - base) * slopeW > radius ||
+              zGap - (slopeD > 0 ? high - base : low - base) * slopeD > radius) continue;
+          // At the closest height, neither, one, or both tapered sides contribute to the distance.
+          for (let mask = 0; mask < 4; mask++) {
+            const sx = mask & 1 ? slopeW : 0;
+            const sz = mask & 2 ? slopeD : 0;
+            const t = Math.max(low - base, Math.min(high - base, (rise + sx * xGap + sz * zGap) / (1 + sx * sx + sz * sz)));
+            const dx = Math.max(0, xGap - t * slopeW);
+            const dz = Math.max(0, zGap - t * slopeD);
+            const dy = rise - t;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq) return true;
+          }
         }
       }
       for (const part of spans[i]) {
-        if (Math.abs(z - part.z) > part.d / 2 + radius) continue;
+        const dz = Math.max(0, Math.abs(z - part.z) - part.d / 2);
+        if (dz > radius) continue;
         const dx = x - part.x;
         const dy = y - part.y;
-        if (Math.abs(dx * part.cos + dy * part.sin) <= part.w / 2 + radius &&
-            Math.abs(dy * part.cos - dx * part.sin) <= part.h / 2 + radius) return true;
+        const localX = Math.max(0, Math.abs(dx * part.cos + dy * part.sin) - part.w / 2);
+        const localY = Math.max(0, Math.abs(dy * part.cos - dx * part.sin) - part.h / 2);
+        if (localX * localX + localY * localY + dz * dz <= radiusSq) return true;
       }
     }
     return false;
