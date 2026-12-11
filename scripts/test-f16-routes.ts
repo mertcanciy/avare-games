@@ -243,3 +243,19 @@ test("bridge probes can clear pylon tips and crossbeam corners diagonally", () =
     assert.equal(city.hitsBridge(x + pylonX + crossWidth / 2 + 0.6, crossY + crossHeight / 2 + 0.6, z, 1), true);
   }
 });
+
+test("bridge probes hit the visible rails and posts but clear their edges and gaps", () => {
+  const radius = 0.1;
+  for (const { x, z } of city.bridges) {
+    for (const side of [-1, 1]) {
+      const railZ = z + side * 12.5;
+      const outerEdge = 12.71;
+      assert.equal(city.hitsBridge(x + 2.5, 31.82, z + side * (outerEdge + radius + 0.01), radius), false);
+      assert.equal(city.hitsBridge(x + 2.5, 31.82, z + side * (outerEdge + radius - 0.01), radius), true);
+      assert.equal(city.hitsBridge(x + 2.5, 32.01, railZ, radius), false);
+      assert.equal(city.hitsBridge(x + 2.5, 31.1, railZ, radius), true);
+      assert.equal(city.hitsBridge(x + 2.5, 31.45, railZ, radius), false);
+      assert.equal(city.hitsBridge(x + 5, 31.45, railZ, radius), true);
+    }
+  }
+});

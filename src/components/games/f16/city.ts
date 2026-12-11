@@ -125,13 +125,20 @@ function bridgeParts(bridge: CityTile) {
   const { x, z, w, d } = bridge;
   const top = BRIDGE_CLEARANCE + BRIDGE_THICKNESS;
   const slope = Math.atan2(top, BRIDGE_APPROACH);
-  const { pylonX, pylonZ, crossY, crossHeight, crossWidth } = bridgeSpan;
+  const { halfLength, pylonX, pylonZ, crossY, crossHeight, crossWidth, railings } = bridgeSpan;
+  const { posts } = railings;
   return [
     { x, y: BRIDGE_CLEARANCE + BRIDGE_THICKNESS / 2, z, w, h: BRIDGE_THICKNESS, d, roll: 0, color: "#777d85", span: true },
     ...[-1, 1].flatMap((side) => [
       { x: x + side * (w / 2 + BRIDGE_APPROACH / 2), y: top / 2 - BRIDGE_THICKNESS / 2, z,
         w: Math.hypot(BRIDGE_APPROACH, top), h: BRIDGE_THICKNESS, d, roll: -side * slope, color: "#777d85", span: false },
-      { x, y: top + 0.65, z: z + side * (d / 2 - 0.5), w, h: 1.3, d: 0.8, roll: 0, color: "#acb5bf", span: true },
+      ...railings.rails.map(rail => ({
+        ...rail, x, z: z + side * railings.offset, w: 2 * halfLength, roll: 0, color: "#acb5bf", span: true,
+      })),
+      ...Array.from({ length: Math.floor(2 * posts.halfRun / posts.spacing) + 1 }, (_, i) => ({
+        x: x - posts.halfRun + i * posts.spacing, y: (posts.base + posts.top) / 2, z: z + side * railings.offset,
+        w: posts.w, h: posts.top - posts.base, d: posts.d, roll: 0, color: "#4e6368", span: true,
+      })),
       ...[5.8, 10.9].map(offset => ({
         x, y: 27.13, z: z + side * offset, w, h: 1.74, d: 0.92, roll: 0, color: "#4e6368", span: true,
       })),

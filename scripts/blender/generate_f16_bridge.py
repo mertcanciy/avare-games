@@ -30,7 +30,8 @@ def beam(start, end, depth, width, color):
 
 
 def span(y, z, depth, width, color):
-    beam((-83, y, z), (83, y, z), depth, width, color)
+    half_length = spec["halfLength"]
+    beam((-half_length, y, z), (half_length, y, z), depth, width, color)
 
 
 def column(x, z, levels, color):
@@ -73,15 +74,18 @@ for side in (-1, 1):
         for height, anchor in spec["stays"]:
             beam((x, height, z), (side * anchor, 30.6, z), spec["stayDepth"], spec["stayDepth"], stay)
 
+railings = spec["railings"]
+posts = railings["posts"]
 for side in (-1, 1):
     for z in (5.8, 10.9):
         span(27.15, side * z, 1.7, 0.32, steel)
         span(26.34, side * z, 0.16, 0.91, trim)
+    z = side * railings["offset"]
+    for rail, color in zip(railings["rails"], (trim, steel)):
+        span(rail["y"], z, rail["h"], rail["d"], color)
+    for x in range(-posts["halfRun"], posts["halfRun"] + 1, posts["spacing"]):
+        beam((x, posts["base"], z), (x, posts["top"], z), posts["w"], posts["d"], steel)
     z = side * 12.5
-    span(31.82, z, 0.16, 0.42, trim)
-    span(31.10, z, 0.10, 0.19, steel)
-    for x in range(-80, 81, 5):
-        beam((x, 30.6, z), (x, 31.90, z), 0.20, 0.29, steel)
     for x in range(-75, 76, 15):
         beam((x, 30.6, z), (x, 35.6, z), 0.26, 0.39, steel)
         beam((x, 35.4, z), (x + 0.72, 35.4, z), 0.20, 0.52, trim)
